@@ -61,6 +61,7 @@ export default function PreorderWizard({
       existingPreorder.products.map((p: any) => ({
         inventoryId: p.productInventory?._id,
         productId: p.productInventory?.product?._id,
+        brandId: p.productInventory?.product?.brand?._id,
         brand: p.productInventory?.product?.brand?.name,
         name: p.productInventory?.product?.name,
         unitPrice: p.effectiveUnitPrice ?? p.unitPrice ?? p.actualCost ?? 0,
@@ -121,6 +122,7 @@ export default function PreorderWizard({
     existingPreorder?.products?.map((p: any) => ({
       inventoryId: p.productInventory?._id,
       productId: p.productInventory?.product?._id,
+      brandId: p.productInventory?.product?.brand?._id,
       brand: p.productInventory?.product?.brand?.name,
       name: p.productInventory?.product?.name,
       unitPrice: p.unitPrice,
@@ -171,32 +173,59 @@ export default function PreorderWizard({
 
   const handleSelectedClient = async (client: any) => {
     const requestId = ++balanceRequestId.current;
-    if (selectedClient?._id && selectedClient._id !== client._id) {
+
+    // Only reset products when creating a new preorder
+    // and changing the selected client.
+    if (
+      !isEdit &&
+      selectedClient?._id &&
+      String(selectedClient._id) !== String(client._id)
+    ) {
       setProducts([]);
     }
+
     setSelectedClient(client);
+    setOutstandingBalance(null);
+    setPendingProductView(null);
+
+    // When editing, preserve products and the current view.
     if (isEdit) {
       setStep(2);
       return;
     }
-    setOutstandingBalance(null);
-    setPendingProductView(null);
+
     setCheckingClientBalance(true);
     setShowProductViewPrompt(true);
+
     try {
-      const response = await fetch(`/api/clients/${client._id}/outstanding-balance`);
+      const response = await fetch(
+        `/api/clients/${client._id}/outstanding-balance`
+      );
+
       if (!response.ok) {
         throw new Error("Unable to check client balance");
       }
+
       const data = await response.json();
+
       if (requestId !== balanceRequestId.current) return;
-      setOutstandingBalance(data.hasBalance ? {
-        total: Number(data.total ?? 0),
-        invoices: data.invoices ?? [],
-      } : null);
+
+      setOutstandingBalance(
+        data.hasBalance
+          ? {
+            total: Number(data.total ?? 0),
+            invoices: data.invoices ?? [],
+          }
+          : null
+      );
     } catch (error) {
       if (requestId !== balanceRequestId.current) return;
-      console.log("Failed to check client outstanding balance: ", error);
+
+      console.log(
+        "Failed to check client outstanding balance: ",
+        error
+      );
+
       setOutstandingBalance(null);
     } finally {
       if (requestId === balanceRequestId.current) {
@@ -273,15 +302,18 @@ export default function PreorderWizard({
     }
     setSubmitStatus("success");
     setMessage(isEdit ? "Preorder Updated" : "Preorder submitted");
-
-    setTimeout(() => {
+  };
+  useEffect(() => {
+    if (submitStatus !== "success") return;
+    const timeout = setTimeout(() => {
       router.replace("/pages/sales/preorders");
     }, 1000);
-  };
+    return () => clearTimeout(timeout);
+  }, [submitStatus, router]);
 
   const submitPreorder = () => {
     // If there is a balance, show the warning modal first instead of submitting
-    if(!hasSelectedProducts) return;
+    if (!hasSelectedProducts) return;
     if (outstandingBalance && outstandingBalance.total > 0 && !isEdit) {
       setShowBalanceWarning(true);
     } else {
@@ -314,12 +346,6 @@ export default function PreorderWizard({
 
   const hasSelectedProducts = products.some((p) => Number(p.quantity) > 0);
 
-
-  async function handleSubmit() {
-    setSelectedClient(null);
-    setProducts([]);
-    setMessage("");
-  }
   const next = () => {
     if (!validateStep(step)) return;
     if ((step === 1 || step === 2) && userRole === "admin" && !isEdit) {
@@ -346,7 +372,7 @@ export default function PreorderWizard({
           </div>
           <button
             type="button"
-            onClick={() => router.push("/pages/sales/preorders")}
+            onClick={() => router.replace("/pages/sales/preorders")}
             aria-label="Close preorder wizard"
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-red-500 text-white hover:bg-red-600"
           >
@@ -380,7 +406,7 @@ export default function PreorderWizard({
                   : "Confirm Preorder"}
             </span>
           </div>
-          {step === 2 && !isEdit && (
+          {step === 2 && (
             <div className="flex min-w-0 items-center gap-1 rounded-xl p-1">
               <button
                 type="button"
@@ -540,7 +566,7 @@ export default function PreorderWizard({
           {step === 2 && (
             <div className="flex h-full min-h-0 flex-col">
               <div className="h-full min-h-0 flex-1 overflow-hidden">
-                {productView === "catalog" && !isEdit ? (
+                {productView === "catalog" ? (
                   <StepAddProductsCatalog
                     products={products}
                     setProducts={setProducts}
@@ -548,6 +574,7 @@ export default function PreorderWizard({
                     pricingLists={pricingLists}
                     total={total}
                     onComplete={next}
+                    preorderId={existingPreorder?._id}
                   />
                 ) : (
                   <StepAddProducts
@@ -598,11 +625,14 @@ export default function PreorderWizard({
             status={submitStatus}
             message={message}
             onClose={() => {
-              setSubmitStatus(null);
+              if (submitStatus === "loading") return;
+
               if (submitStatus === "success") {
-                handleSubmit();
-                setStep(1);
+                router.replace("/pages/sales/preorders");
+                return;
               }
+
+              setSubmitStatus(null);
             }}
             collection="Preorder"
           />
@@ -678,7 +708,7 @@ export default function PreorderWizard({
             ) : (
               <button
                 type="button"
-                disabled={!hasSelectedProducts || submitStatus === "loading"}
+                disabled={!hasSelectedProducts || submitStatus === "loading" || submitStatus === "success"}
                 onClick={submitPreorder}
                 className="min-h-11 rounded-xl bg-green-400 text-green-800 px-6 text-sm font-bold"
               >

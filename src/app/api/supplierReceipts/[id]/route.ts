@@ -6,7 +6,7 @@ import { connectToDatabase } from "@/lib/db";
 import SupplierReceipt from "@/models/SupplierReceipt";
 import ProductInventory from "@/models/ProductInventory";
 import ForeignInventory from "@/models/ForeignInventory";
-import User from "@/models/User";
+import Product from "@/models/Product";
 
 type InputLot = { lotId?: string; quantity: number; expirationDate: string | null };
 type InputItem = { product: string; receivedQuantity: number; actualCost: number; lots: InputLot[] };
@@ -91,7 +91,12 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
             if (new Date(receipt.updatedAt).getTime() !== new Date(body.expectedUpdatedAt).getTime())
                 throw new EditError("This receipt changed since you opened it. Refresh and review the latest values.", 409);
             if (receipt.paymentStatus === "paid") throw new EditError("This supplier invoice has already been paid and cannot be edited", 409);
-            if (receipt.items.length !== incoming.size) throw new EditError("All original receipt products must be included");
+            const originalProductIds = new Set<string>(receipt.items.map((line: any) => String(line.product)));
+            for (const productId of originalProductIds) {
+                if (!incoming.has(productId)) {
+                    throw new EditError(`Original Receipt product ${productId} is missing.`, 400);
+                }
+            }
             const changes: Array<{ field: string; product?: mongoose.Types.ObjectId; previousValue: unknown; newValue: unknown }> = [];
             const invoice = body.invoice.trim();
             if (receipt.invoice !== invoice) changes.push({ field: "invoice", previousValue: receipt.invoice, newValue: invoice });
@@ -368,6 +373,88 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
                 // Keep legacy fields empty for new multi-lot edits; legacy data lives in items[].lots now.
                 line.lotId = undefined;
                 line.expirationDate = null;
+            }
+            const newItems = Array.from(incoming.values()).filter((item) => !originalProductIds.has(item.product));
+            if (newItems.length > 0 && Number(receipt.inventoryEditVerson ?? 0) !== 1) {
+                throw new EditError("Adding products to this historical receipt requires verified inventory tracking.", 409);
+            }
+            for (const input of newItems) {
+                const productId = new mongoose.Types.ObjectId(input.product);
+                if (input.quantity <= 0) {
+                    throw new EditError(`New product ${input.product} must have a received quantity greater than 0.`);
+                }
+                const productExists = await Product.exists({ _id: productId }).session(session);
+                if (!productExists) {
+                    throw new EditError(`Product ${input.product} does not exist.`, 404);
+                }
+                let inventory = await ProductInventory.findOne({ product: productId }).session(session);
+                if (!inventory) {
+                    try {
+                        [inventory] = await ProductInventory.create([{
+                            product: productId,
+                            currentInventory: 0,
+                            preSavedInventory: 0,
+                            onRouteInventory: 0,
+                            inactiveInventory: 0,
+                            lots: [],
+                        }], { session });
+                    } catch (error: any) {
+                        throw error;
+                    }
+                }
+                const newReceiptLots: Array<{ lotId: mongoose.Types.ObjectId; quantity: number; expirationDate: Date | null; }> = [];
+                const now = new Date();
+                for (const lot of input.lots) {
+                    if (lot.lotId) {
+                        throw new EditError(`New receipt product ${input.product} cannot reuse an existing lot ID.`);
+                    }
+                    const newId = new mongoose.Types.ObjectId();
+                    inventory.lots.push({
+                        _id: newId,
+                        lotNumber: `LOT-${invoice.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 40)}-${String(newId).slice(-8)}`,
+                        cost: input.cost,
+                        originalQty: lot.quantity,
+                        currentQty: lot.quantity,
+                        onRouteReservedQty: 0,
+                        receivedAt: receipt.receivedAt ?? now,
+                        expirationDate: lot.expirationDate,
+                        hasMovement: false,
+                        lastMovementAt: null,
+                    });
+                    newReceiptLots.push({
+                        lotId: newId,
+                        quantity: lot.quantity,
+                        expirationDate: lot.expirationDate,
+                    });
+                }
+                const adjustedInventory = Number(inventory.currentInventory) + input.quantity;
+                if (!Number.isSafeInteger(adjustedInventory) || adjustedInventory < 0) {
+                    throw new EditError(`Invalid inventory quantity for ${input.product}`, 409);
+                }
+                inventory.currentInventory = adjustedInventory;
+                await inventory.save({ session });
+                receipt.items.push({
+                    product: productId,
+                    orderedQuantity: 0,
+                    receivedQuantity: input.quantity,
+                    unitCost: input.cost,
+                    actualCost: input.cost,
+                    lots: newReceiptLots
+                });
+                changes.push({
+                    field: "productAdded",
+                    product: productId,
+                    previousValue: null,
+                    newValue: {
+                        receivedQuantity: input.quantity,
+                        actualCost: input.cost,
+                        lots: newReceiptLots.map((lot) => ({
+                            lotId: String(lot.lotId),
+                            quantity: lot.quantity,
+                            expirationDate: dateKey(lot.expirationDate),
+                        })),
+                    },
+                });
             }
             if (!changes.length) throw new EditError("No changes detected");
             receipt.invoice = invoice;

@@ -159,7 +159,7 @@ export async function generatePreorderPDF(preorder: any) {
     startY: cursorY+10,
     theme: "grid",
     head: [[ "Terms"]],
-    body: [[ preorder.client.paymentTerm.name],],
+    body: [[ preorder.client.paymentTerm?.name ?? "Due on Receipt"],],
     styles: { fontSize: 8, halign: "center"},
     headStyles: {
       fillColor: [0, 102, 204], // RGB color (blue)

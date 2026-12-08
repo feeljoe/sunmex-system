@@ -9,6 +9,7 @@ type Props = {
     pricingLists: any[];
     total: number;
     onComplete: () => void;
+    preorderId?: string;
 };
 const PAGE_SIZE = 50;
 function CatalogImage({ src, alt }: { src: string | null; alt: string; }) {
@@ -56,6 +57,7 @@ export default function StepAddProductsCatalog({
     pricingLists,
     total,
     onComplete,
+    preorderId,
 }: Props) {
     const [search, setSearch] = useState("");
     const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -89,6 +91,9 @@ export default function StepAddProductsCatalog({
                     limit: String(PAGE_SIZE),
                     catalogActiveOnly: "true",
                 });
+                if(preorderId) {
+                    params.set("preorderId", preorderId);
+                }
                 if (debouncedSearch) {
                     params.set("search", debouncedSearch);
                 }
@@ -128,7 +133,7 @@ export default function StepAddProductsCatalog({
         }
         loadInventory();
         return () => controller.abort();
-    }, [page, debouncedSearch, selectedCategory]);
+    }, [page, debouncedSearch, selectedCategory, preorderId]);
 
     useEffect(() => {
         const controller = new AbortController();

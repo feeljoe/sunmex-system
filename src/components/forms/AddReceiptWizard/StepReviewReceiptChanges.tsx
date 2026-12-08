@@ -44,7 +44,17 @@ export default function StepReviewReceiptChanges({
           String(item.product?._id ?? item.product)
       );
 
-      if (!before) return [];
+      if (!before) {
+        return [{
+          product: item.product?.name ?? "New Product",
+          differences: [
+            "Product added to supplier receipt",
+            `Received quantity: ${item.receivedQuantity}`,
+            `Unit cost: ${formatCurrency(item.actualCost)}`,
+          ],
+          lots: item.lots ?? [],
+        }];
+      }
 
       const differences: string[] = [];
 

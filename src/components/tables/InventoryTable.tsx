@@ -8,7 +8,9 @@ import { ExportExcelButton } from "../ui/ExportExcelButton";
 import SubmitResultModal from "../modals/SubmitResultModal";
 import { PaginatedSelect } from "../ui/PaginatedSelect";
 import { formatCurrency } from "@/utils/format";
-import InventoryAllocationsModal, {AllocationType} from "../modals/InventoryAllocationsModal";
+import InventoryAllocationsModal, { AllocationType } from "../modals/InventoryAllocationsModal";
+import RequestInventoryAdjustmentModal from "../modals/RequestInventoryAdjustmentModal";
+import { useSession } from "next-auth/react";
 
 export function InventoryTable() {
   const [page, setPage] = useState(1);
@@ -26,9 +28,14 @@ export function InventoryTable() {
     type: selectedType,
   });
 
-  const [submitStatus, setSubmitStatus] = useState<"loading"| null>(null);
+  const { data: session } = useSession();
+  const [showAdjustmentRequest, setShowAdjustmentRequest] = useState(false);
+  const inventoryLocation = meta?.inventoryLocation;
+  const canRequestAdjustment = ["admin", "warehouse"].includes(session?.user?.role ?? "");
 
-  const [selectedAllocation, setSelectedAllocation] = useState<{inventoryId: string; productName: string; allocation: AllocationType;} | null>(null);
+  const [submitStatus, setSubmitStatus] = useState<"loading" | null>(null);
+
+  const [selectedAllocation, setSelectedAllocation] = useState<{ inventoryId: string; productName: string; allocation: AllocationType; } | null>(null);
   const openAllocations = (
     item: any, allocation: AllocationType
   ) => {
@@ -42,21 +49,52 @@ export function InventoryTable() {
   useEffect(() => {
     setPage(1);
   }, [search, selectedBrand, selectedType]);
-  
-      const totalPages = total > 0? Math.ceil(total/limit): 1;
-      const totalInventoryMoney = meta?.totalInventoryMoney ?? 0;
 
-      const handleSetPage = (value:string) => {
-        setSubmitStatus("loading");
-        if(value === "back") {
-          setPage((p) => Math.max(1, p - 1));
-        } else {
-          setPage(p => p + 1);
-        }
-      };
+  const totalPages = total > 0 ? Math.ceil(total / limit) : 1;
+  const totalInventoryMoney = meta?.totalInventoryMoney ?? 0;
+
+  const handleSetPage = (value: string) => {
+    setSubmitStatus("loading");
+    if (value === "back") {
+      setPage((p) => Math.max(1, p - 1));
+    } else {
+      setPage(p => p + 1);
+    }
+  };
 
   return (
     <div className="bg-(--secondary) font-mono font-bold rounded-xl shadow-xl p-4 flex flex-col h-[80vh] w-[90vw]">
+      <div className="flex flex-col sm:flex-row justify-between items-center gap-3 mb-4">
+        <h2 className="text-xl font-bold">
+          Product Inventory
+        </h2>
+        {canRequestAdjustment && (
+          <button
+            type="button"
+            disabled={!inventoryLocation}
+            onClick={() => setShowAdjustmentRequest(true)}
+            className="flex items-center justify-center gap-2 bg-blue-400 text-blue-800 px-4 py-2 rounded-xl shadow-md hover:bg-blue-800 hover:text-white transition-all duration-300 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed w-full sm:w-auto"
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              fill="none"
+              viewBox="0 0 24 24"
+              strokeWidth={1.8}
+              stroke="currentColor"
+              className="size-5"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M9 12h6m-3-3v6m-5 6h10a2 2 0 002-2V7
+             a2 2 0 00-2-2h-2m-6 0H7a2 2 0 00-2 2v12
+             a2 2 0 002 2z"
+              />
+            </svg>
+            Request Inventory Adjustment
+          </button>
+        )}
+      </div>
       <p className="border-b border-(--quarteary) text-center text-xl font-bold mb-4">Filters</p>
       <div className="flex gap-5 mb-5 items-center">
         <PaginatedSelect
@@ -72,7 +110,7 @@ export function InventoryTable() {
           placeholder="All Types"
         />
         {(selectedBrand || selectedType) && (
-          <button 
+          <button
             onClick={() => { setSelectedBrand(""); setSelectedType(""); }}
             className="text-md p-2 rounded-xl bg-red-400 text-white hover:underline hover:bg-red-200 transition-all duration:300 cursor-pointer whitespace-nowrap"
           >
@@ -86,121 +124,121 @@ export function InventoryTable() {
           onSearch={setSearch}
           debounce
         />
-          <ExportExcelButton/>
-          <RefreshButton onRefresh={() => {
-            setSubmitStatus("loading");
-            reload();
-            setTimeout(() => setSubmitStatus(null), 3000);
-          }}
-          />
+        <ExportExcelButton />
+        <RefreshButton onRefresh={() => {
+          setSubmitStatus("loading");
+          reload();
+          setTimeout(() => setSubmitStatus(null), 3000);
+        }}
+        />
       </div>
       <div className='flex-1 overflow-auto rounded-xl shadow-xl'>
-      <table className="w-full text-left text-sm">
-        <thead className="bg-(--tertiary) sticky top-0">
-          <tr className="border-b whitespace-nowrap text-center">
-            <th className="p-2">SKU</th>
-            <th className="p-2">UPC</th>
-            <th className="p-2 text-left">Brand</th>
-            <th className="p-2">Name</th>
-            <th className="p-2">Category</th>
-            <th className="p-2">Inventory $</th>
-            <th className="p-2">Current Inventory</th>
-            <th className="p-2">Presaved Inventory</th>
-            <th className="p-2">On Route Inventory</th>
-            <th className="p-2">Inactive Inventory</th>
-          </tr>
-        </thead>
-        <tbody className="bg-white">
-        {items.length === 0 && (
-            <tr>
-              <td colSpan={10} className='p-4 text-center text-2xl text-gray-600'>
-                No Inventory found
-              </td>
+        <table className="w-full text-left text-sm">
+          <thead className="bg-(--tertiary) sticky top-0">
+            <tr className="border-b whitespace-nowrap text-center">
+              <th className="p-2">SKU</th>
+              <th className="p-2">UPC</th>
+              <th className="p-2 text-left">Brand</th>
+              <th className="p-2">Name</th>
+              <th className="p-2">Category</th>
+              <th className="p-2">Inventory $</th>
+              <th className="p-2">Current Inventory</th>
+              <th className="p-2">Presaved Inventory</th>
+              <th className="p-2">On Route Inventory</th>
+              <th className="p-2">Inactive Inventory</th>
             </tr>
-          )}
-          {items.map((it: any) => (
-            <tr key={it._id} className="border-b whitespace-nowrap">
-              <td className="p-2">{it.product?.sku}</td>
-              <td className="p-2">{it.product?.upc}</td>
-              <td className="p-2 capitalize">{it.product?.brand?.name?.toLowerCase()}</td>
-              <td className="p-2 capitalize">
-                <p>{it.product?.name?.toLowerCase()} {(it.product?.unit) &&(<>{it.product?.weight}{it.product?.unit?.toUpperCase()}</>)}</p>
-                <p>{it.product?.caseSize && (<>({it.product?.caseSize} units per case)</>)}</p>
-              </td>
-              <td className="p-2 capitalize">{it.product?.productType?.name?.toLowerCase()}</td>
-              <td className={`p-2 text-right ${it.currentInventory === 0? "text-red-600": ""}`}>{formatCurrency(Number(it.currentInventory * it.product.unitCost))}</td>
-              <td className={`p-2 text-center ${it.currentInventory === 0? "text-red-600": ""}`}>{Math.round(it.currentInventory)}</td>
-              <td className="p-2 text-center">
-                <button
-                  type="button"
-                  onClick={() => openAllocations(it, "presaved")}
-                  className={`font-bold px-2 py-1 rounded-xl cursor-pointer transition-all duration-300 ${it.preSavedInventory > 0 ? "text-blue-800 bg-blue-200 hover:bg-blue-800 hover:text-white hover:underline" : "text-red-500 hover:bg-red-200"} disabled:cursor-not-allowed`}
-                  title="View Presaved preorders"
-                  disabled={Math.round(it.preSavedInventory ?? 0) <= 0}>
-                  {Math.round(it.preSavedInventory ?? 0)}
-                </button>
-              </td>
-              <td className="p-2 text-center">
-              <button
-                  type="button"
-                  onClick={() => openAllocations(it, "onRoute")}
-                  className={`font-bold px-2 py-1 rounded-xl cursor-pointer transition-all duration-300 ${it.onRouteInventory > 0 ? "text-blue-800 bg-blue-200 hover:bg-blue-800 hover:text-white hover:underline" : "text-red-500 hover:bg-red-200"} disabled:cursor-not-allowed`}
-                  title="View On Route preorders"
-                  disabled={Math.round(it.onRouteInventory ?? 0) <= 0}>
-                  {Math.round(it.onRouteInventory ?? 0)}
-                </button>
-              </td>
-              <td className="p-2 text-center">{Math.round(it.inactiveInventory)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody className="bg-white">
+            {items.length === 0 && (
+              <tr>
+                <td colSpan={10} className='p-4 text-center text-2xl text-gray-600'>
+                  No Inventory found
+                </td>
+              </tr>
+            )}
+            {items.map((it: any) => (
+              <tr key={it._id} className="border-b whitespace-nowrap">
+                <td className="p-2">{it.product?.sku}</td>
+                <td className="p-2">{it.product?.upc}</td>
+                <td className="p-2 capitalize">{it.product?.brand?.name?.toLowerCase()}</td>
+                <td className="p-2 capitalize">
+                  <p>{it.product?.name?.toLowerCase()} {(it.product?.unit) && (<>{it.product?.weight}{it.product?.unit?.toUpperCase()}</>)}</p>
+                  <p>{it.product?.caseSize && (<>({it.product?.caseSize} units per case)</>)}</p>
+                </td>
+                <td className="p-2 capitalize">{it.product?.productType?.name?.toLowerCase()}</td>
+                <td className={`p-2 text-right ${it.currentInventory === 0 ? "text-red-600" : ""}`}>{formatCurrency(Number(it.currentInventory * it.product.unitCost))}</td>
+                <td className={`p-2 text-center ${it.currentInventory === 0 ? "text-red-600" : ""}`}>{Math.round(it.currentInventory)}</td>
+                <td className="p-2 text-center">
+                  <button
+                    type="button"
+                    onClick={() => openAllocations(it, "presaved")}
+                    className={`font-bold px-2 py-1 rounded-xl cursor-pointer transition-all duration-300 ${it.preSavedInventory > 0 ? "text-blue-800 bg-blue-200 hover:bg-blue-800 hover:text-white hover:underline" : "text-red-500 hover:bg-red-200"} disabled:cursor-not-allowed`}
+                    title="View Presaved preorders"
+                    disabled={Math.round(it.preSavedInventory ?? 0) <= 0}>
+                    {Math.round(it.preSavedInventory ?? 0)}
+                  </button>
+                </td>
+                <td className="p-2 text-center">
+                  <button
+                    type="button"
+                    onClick={() => openAllocations(it, "onRoute")}
+                    className={`font-bold px-2 py-1 rounded-xl cursor-pointer transition-all duration-300 ${it.onRouteInventory > 0 ? "text-blue-800 bg-blue-200 hover:bg-blue-800 hover:text-white hover:underline" : "text-red-500 hover:bg-red-200"} disabled:cursor-not-allowed`}
+                    title="View On Route preorders"
+                    disabled={Math.round(it.onRouteInventory ?? 0) <= 0}>
+                    {Math.round(it.onRouteInventory ?? 0)}
+                  </button>
+                </td>
+                <td className="p-2 text-center">{Math.round(it.inactiveInventory)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
       <div className="flex justify-between font-mono font-bold items-center mt-4">
         <span className="font-bold text-xl">Total Inventory Money: {formatCurrency(Number(totalInventoryMoney))}</span>
         <div className="flex gap-4 items-center">
-        <span>
-          Showing {items.length} of {total} total inventory
-        </span>
-        <button
-          disabled={page === 1}
-          onClick={() => {
-            handleSetPage("back");
-            setTimeout(() => setSubmitStatus(null), 1000);
-          }}
-          className={`p-2 bg-blue-400 text-blue-800 rounded-xl shadow-xl ${page === 1 ? "" : "hover:bg-blue-800 hover:text-white cursor-pointer"} disabled:opacity-50`}
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="size-6">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18" />
-          </svg>
-        </button>
+          <span>
+            Showing {items.length} of {total} total inventory
+          </span>
+          <button
+            disabled={page === 1}
+            onClick={() => {
+              handleSetPage("back");
+              setTimeout(() => setSubmitStatus(null), 1000);
+            }}
+            className={`p-2 bg-blue-400 text-blue-800 rounded-xl shadow-xl ${page === 1 ? "" : "hover:bg-blue-800 hover:text-white cursor-pointer"} disabled:opacity-50`}
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="size-6">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18" />
+            </svg>
+          </button>
 
-        <span className="px-3 py-1">
-          Page {page} of {totalPages || 1}
-        </span>
+          <span className="px-3 py-1">
+            Page {page} of {totalPages || 1}
+          </span>
 
-        <button
-          disabled={page >= totalPages}
-          onClick={() => {
-            handleSetPage("forward")
-            setTimeout(() => setSubmitStatus(null), 1000);
-          }}
-          className={`p-2 bg-blue-400 text-blue-800 rounded-xl shadow-xl ${page >= totalPages ? "" : "hover:bg-blue-800 hover:text-white cursor-pointer"} disabled:opacity-50`}
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="size-6">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" />
-          </svg>
-        </button>
+          <button
+            disabled={page >= totalPages}
+            onClick={() => {
+              handleSetPage("forward")
+              setTimeout(() => setSubmitStatus(null), 1000);
+            }}
+            className={`p-2 bg-blue-400 text-blue-800 rounded-xl shadow-xl ${page >= totalPages ? "" : "hover:bg-blue-800 hover:text-white cursor-pointer"} disabled:opacity-50`}
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="size-6">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" />
+            </svg>
+          </button>
         </div>
       </div>
       {/* Loading animation */}
       {submitStatus && (
-          <SubmitResultModal
-              status={submitStatus}
-              message={""}
-              onClose={() => setSubmitStatus(null)}
-              collection="General Reports"
-          />
+        <SubmitResultModal
+          status={submitStatus}
+          message={""}
+          onClose={() => setSubmitStatus(null)}
+          collection="General Reports"
+        />
       )}
       {selectedAllocation && (
         <InventoryAllocationsModal
@@ -211,6 +249,15 @@ export function InventoryTable() {
           onClose={() => setSelectedAllocation(null)}
         />
       )}
-    </div>   
+      {showAdjustmentRequest && inventoryLocation && (
+        <RequestInventoryAdjustmentModal
+          inventoryLocation={inventoryLocation}
+          onClose={() => setShowAdjustmentRequest(false)}
+          onSuccess={() => {
+            setShowAdjustmentRequest(false);
+          }}
+        />
+      )}
+    </div>
   );
 }

@@ -1,32 +1,29 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useRouter, usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { ROLE_DEFAULT_ROUTE } from "@/lib/roleRedirect";
-import { ROLE_ROUTES } from "@/lib/roleAccess";
+import { getBackRoute } from "@/lib/navigation";
 import { Role } from "@/types/roles";
 
 export default function GoBackButton() {
   const router = useRouter();
-  const { data: session } = useSession();
+  const pathname = usePathname();
+  const { data: session, status } = useSession();
+
+  const role = session?.user?.role as Role | undefined;
+
+  if (status === "loading" || !role || !pathname) {
+    return null;
+  }
+
+  const backRoute = getBackRoute(pathname, role);
+
+  if(!backRoute) {
+    return null;
+  }
 
   const handleGoBack = () => {
-    const role = session?.user?.role;
-
-    if (!role) {
-      router.push("/auth/login");
-      return;
-    }
-
-    // If browser has history
-    if (window.history.length > 1) {
-      router.back();
-      return;
-    }
-
-    // Fallback to default route
-    const defaultRoute = ROLE_DEFAULT_ROUTE[role as Role];
-    router.push(defaultRoute);
+    router.replace(backRoute);
   };
 
   return (

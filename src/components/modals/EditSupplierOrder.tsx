@@ -5,6 +5,8 @@ import SubmitResultModal from "./SubmitResultModal";
 import { generateSupplierOrderPDF } from "../pdfGenerator/supplierOrders/generateSupplierOrderPDF";
 import { exportSupplierOrderExcel } from "../pdfGenerator/supplierOrders/exportSupplierOrderExcel";
 import AsyncSearchSelect from "../ui/AsyncSearchSelect";
+import SupplierProductSearch from "../ui/SupplierProductSearch";
+import { formatCurrency } from "@/utils/format";
 
 interface Props {
   open: boolean;
@@ -44,10 +46,13 @@ export default function EditSupplierOrderModal({
     setProducts(products.filter((_, i) => i !== idx));
   };
 
-  const addProduct = () => {
-    setProducts([
-      ...products,
-      { product: null, quantity: 1, unit: "units" },
+  const addProduct = (product: any) => {
+    const exists = products.some((p) => String(p.product?._id ?? p.product) === String(product._id));
+    if(exists) return;
+
+    setProducts((prev) => [
+      ...prev,
+      { product, quantity: 1, unit: "units" },
     ]);
   };
   const calculateSubtotal = () => {
@@ -69,16 +74,25 @@ export default function EditSupplierOrderModal({
     setMessage(null);
 
     try {
-      await fetch(`/api/supplierOrders/${order._id}`, {
+      const response = await fetch(`/api/supplierOrders/${order._id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          supplier: supplier?._id,
-          products,
+          supplier: supplier?._id ?? supplier,
+          products: products.map((p) => ({
+            product: p.product?._id ?? p.product,
+            quantity: Number(p.quantity),
+            unit: p.unit ?? "units",
+          })),
           expectedTotal: subtotal,
         }),
       });
 
+      const result = await response.json();
+      if(!response.ok){
+        throw new Error(result.error || "Failed to update supplier order.");
+      }
+      
       setSubmitStatus("success");
       setMessage("Supplier order updated successfully");
       onUpdated();
@@ -92,16 +106,16 @@ export default function EditSupplierOrderModal({
   return (
     <>
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-(--secondary) rounded-xl shadow-xl w-full max-w-[70vw] p-6 lg:max-w-[90vw] max-h-[90vh]">
+      <div className="bg-gray-100 rounded-xl shadow-xl w-full max-w-[70vw] lg:max-w-[30vw] max-h-[90vh]">
 
         {/* HEADER */}
-        <div className="flex justify-between items-center py-2 mb-4 border-b">
+        <div className="flex justify-between items-center p-2 bg-(--tertiary) rounded-t-xl">
           <h2 className="lg:text-2xl font-semibold">
             Supplier Receipt Summary
           </h2>
           <button
             onClick={onClose}
-            className="px-2 py-2 bg-red-500 text-white rounded-xl hover:bg-red-300 cursor-pointer transition-all duration:300"
+            className="p-2 bg-red-500 text-white rounded-xl hover:bg-red-300 cursor-pointer transition-all duration:300"
           >
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="size-6">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
@@ -110,8 +124,8 @@ export default function EditSupplierOrderModal({
         </div>
         
           {/* Supplier */}
-          <div className="flex flex-col gap-3 px-2 font-bold text-center">
-            <label className="text-xl border-b font-bold">Supplier</label>
+          <div className="flex flex-col gap-2 mt-2 p-2 font-bold text-center">
+            <label className="text-xl font-bold">Supplier</label>
             <AsyncSearchSelect
               value={supplier}
               displayValue={supplier?.name}
@@ -122,20 +136,32 @@ export default function EditSupplierOrderModal({
           </div>
 
           {/* Products */}
+          <div className="p-2 text-center">
+            <label className="font-bold">Add Product</label>
+          <SupplierProductSearch
+            selectedProductIds={products.map((p) => String(p.product?._id ?? p.product))}
+            onAdd={addProduct}
+            disabled={order.status === "received"}
+          />
+          </div>
           
-          <div className="h-94 lg:h-200 overflow-auto rounded-xl shadow-xl mb-4 mt-2">
-            <label className="flex justify-center font-bold text-xl border-b px-2 w-full">Products</label>
+          <div className="h-94 lg:h-200 overflow-auto rounded-xl shadow-xl">
+            <label className="flex justify-center font-bold text-xl px-2 w-full">Products</label>
           <div className="flex-1 overflow-y-auto">
             {products.map((p, idx) => (
-              <div key={idx} className="flex w-full p-2 gap-4">
-                <div className="w-full font-bold">
-                <AsyncSearchSelect
-                  value={p.product}
-                  displayValue={`${p.product?.brand?.name} ${p.product?.name} ${p.product?.weight ? `(${p.product.weight + p.product.unit.toUpperCase()}) `:""}${p.product?.caseSize ? `(${p.product.caseSize} per case) `:""}SKU:(${p.product?.sku})`}
-                  endpoint="/api/products"
-                  placeholder="Search product..."
-                  onChange={(product) => updateProduct(idx, "product", product)}
-                />
+              <div key={idx} className="flex w-full items-center p-2 gap-2 bg-blue-100 border-b border-gray-400">
+                <div className="min-w-0 flex-1">
+                  <p className="font-bold text-gray-900 capitalize">
+                    {p.product?.brand?.name?.toLowerCase()} {p.product?.name?.toLowerCase()} {p.product?.weight ? `${p.product.weight}${p.product?.unit?.toUpperCase()}`: ""}
+                  </p>
+                  <p className="text-xs text-gray-500">
+                    SKU: {p.product?.sku || "-"}
+                    {" | "}
+                    UPC: {p.product?.upc || "-"}
+                  </p>
+                  <p className="text-xs text-gray-500">
+                    Vendor SKU: {p.product?.vendorSku || "-"}
+                  </p>
                 </div>
 
                 <input
@@ -160,22 +186,13 @@ export default function EditSupplierOrderModal({
             ))}
           </div>
           </div>
-          <button
-              onClick={addProduct}
-              className="self-start px-2 py-2 bg-blue-500 rounded-xl shadow-xl text-white hover:bg-blue-300 transition-all duration:300 cursor-pointer"
-              disabled={order.status === "received"}
-            >
-              + Add product
-            </button>
-          <div className="flex justify-end text-xl font-semibold">
-            Units: {totalUnits}
-          </div>
-          <div className="flex justify-end text-xl font-semibold">
-            Subtotal: ${subtotal.toFixed(2)}
+          <div className="flex flex-col items-end p-2 text-xl font-semibold">
+            <span>Units: {totalUnits}</span>
+            <span>Subtotal: {formatCurrency(subtotal)}</span>
           </div>
 
           {/* Actions */}
-          <div className="flex justify-between mt-6">
+          <div className="flex justify-between p-2 border-t border-gray-400">
             <div className="flex gap-3">
               <button
                 onClick={async () => generateSupplierOrderPDF(order)}

@@ -5,6 +5,7 @@ import ReceiptQuantityModal from "@/components/modals/ReceiptQuantityModal";
 import { formatCurrency } from "@/utils/format";
 import { getReceiptIssues } from "@/utils/receiptValidation";
 import ReceiptLotEditor, { type ReceiptLotDraft, createReceiptLot } from "@/components/supplierReceipts/ReceiptLotEditor";
+import SupplierProductSearch from "@/components/ui/SupplierProductSearch";
 
 type Props = {
   form: any;
@@ -82,6 +83,38 @@ export default function StepReceiveProducts({
       items: prev.items.map((item: any, i: number) =>
         i === index ? { ...item, ...updates } : item
       ),
+    }));
+  };
+
+  const addUnexpectedProduct = (product: any) => {
+    const productId = String(product._id);
+    setForm((prev: any) => {
+      const exists = (prev.items ?? []).some((item: any) => String(item.product?._id ?? item.product) === productId);
+      if (exists) return prev;
+      const cost = Number(product.unitCost ?? 0);
+      return {
+        ...prev,
+        items: [
+          ...prev.items,
+          {
+            product,
+            orderedQuantity: 0,
+            receivedQuantity: 0,
+            unitCost: cost,
+            actualCost: cost,
+            counted: false,
+            isUnexpected: true,
+            lots: [],
+          },
+        ],
+      };
+    });
+  };
+
+  const removeUnexpectedProduct = (productId: string) => {
+    setForm((prev: any) => ({
+      ...prev,
+      items: prev.items.filter((item: any) => !(item.isUnexpected && String(item.product?._id ?? item.product) === productId)),
     }));
   };
 
@@ -332,6 +365,19 @@ export default function StepReceiveProducts({
         </label>
       </section>
 
+      <section className="rounded-xl bg-white p-2 shadow-sm">
+        <h3 className="mb-2 font-bold text-gray-900">
+          Additional supplier products
+        </h3>
+        <p className="mb-3 text-xs text-gray-500">
+          Add products delivered by the supplier that were not included in the original purchase order.
+        </p>
+        <SupplierProductSearch
+          selectedProductIds={(form.items ?? []).map((item: any) => String(item.product?._id ?? item.product))}
+          onAdd={addUnexpectedProduct}
+        />
+      </section>
+
       {/* BRAND GROUPS */}
       <div className="">
         {groupedProducts.map((group) => {
@@ -438,7 +484,11 @@ export default function StepReceiveProducts({
                                 ? ` ${item.product.weight}${item.product?.unit?.toUpperCase() ?? ""}`
                                 : ""}
                             </h4>
-
+                            {item.isUnexpected && (
+                              <span className="rounded-full bg-purple-100 px-2 py-1 text-[10px] font-bold uppercase text-purple-700">
+                                Not Originally Ordered
+                              </span>
+                            )}
                             <p className="break-words text-[11px] text-gray-500">
                               SKU: {item.product?.sku ?? "-"}
                               {" | "}
@@ -447,6 +497,22 @@ export default function StepReceiveProducts({
                               VENDOR-SKU: {item.product?.vendorSku ?? "-"}
                             </p>
                           </div>
+
+                          {item.isUnexpected && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                removeUnexpectedProduct(
+                                  String(item.product._id)
+                                )
+                              }
+                              className="rounded-lg bg-red-200 p-2 text-xs font-bold text-red-700 hover:bg-red-300"
+                            >
+                              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="size-6">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
+                              </svg>
+                            </button>
+                          )}
 
                           {resolved && (
                             <span className="rounded-full bg-green-100 px-1.5 py-1 text-[10px] font-bold uppercase text-green-700">

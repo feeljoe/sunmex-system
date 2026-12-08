@@ -167,7 +167,11 @@ export default function StepReviewReceipt({
                             <p className="text-xs font-bold uppercase text-blue-700">
                                 {item.product?.brand?.name ?? "-"}
                             </p>
-
+                            {item.isUnexpected && (
+                                <div className="mb-2 rounded-lg bg-purple-100 p-2 text-xs font-bold text-purple-800">
+                                    Additional product supplier - not on original purchase order.
+                                </div>
+                            )}
                             <h3 className="mt-1 font-bold capitalize text-gray-900">
                                 {item.product?.name?.toLowerCase() ?? "-"} {item.product?.weight ?? ""}{item.product?.unit?.toUpperCase() ?? ""}
                             </h3>
