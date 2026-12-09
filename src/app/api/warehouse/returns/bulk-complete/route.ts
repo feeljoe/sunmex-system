@@ -10,6 +10,7 @@ import { getOutstandingLoadRequestLots } from "@/lib/inventory/reconcileLoadRequ
 import ForeignInventory
   from "@/models/ForeignInventory";
 import { normalizeInventoryLocation, getInventoryModel } from "@/utils/inventoryResolver";
+import { getWarehouseReturnsAccess } from "@/lib/warehouse/returnsAccess";
 
 type InventoryLocation =
   | "phoenix"
@@ -51,10 +52,26 @@ function getStrictWarehouse(location: unknown) {
   return { InventoryModel, inventoryLocation: location };
 }
 
+class WarehouseScopeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WarehouseScopeError";
+  }
+}
+
 export async function PATCH(req: Request) {
-  await connectToDatabase();
+  const access = await getWarehouseReturnsAccess();
+
+  if (!access.ok) {
+    return access.response;
+  }
+
+  const warehouseLocation = access.inventoryLocation;
+  const warehouseUser = access.userId;
+
   const session = await mongoose.startSession();
   session.startTransaction();
+
   try {
     const body = await req.json();
 
@@ -64,10 +81,31 @@ export async function PATCH(req: Request) {
       loadRequestIds = [],
       auditIds = [],
       aggregatedProducts,
-      warehouseUser,
       driverSignature,
       warehouseSignature,
     } = body;
+
+    if (!Array.isArray(aggregatedProducts)) {
+      throw new Error("Invalid aggregated products");
+    }
+    
+    if (
+      warehouseLocation !== "phoenix" &&
+      loadRequestIds.length > 0
+    ) {
+      throw new WarehouseScopeError(
+        "Load Request returns can only be reconciled in Phoenix"
+      );
+    }
+    
+    for (const agg of aggregatedProducts) {
+      if (agg.inventoryLocation !== warehouseLocation) {
+        throw new WarehouseScopeError(
+          `You cannot reconcile inventory in ${agg.inventoryLocation}. ` +
+          `Your assigned warehouse is ${warehouseLocation}.`
+        );
+      }
+    }
 
     // 1. Fetch all the actual Credit Memo documents we are updating
     const cmIds = creditMemoIds.map(String);
@@ -83,11 +121,13 @@ export async function PATCH(req: Request) {
 
     const creditMemos = await CreditMemo.find({
       _id: { $in: cmIds },
+      inventoryLocation: warehouseLocation,
     }).session(session);
 
     if (creditMemos.length !== cmIds.length) {
-      throw new Error(
-        "One or more Credit Memos were not found"
+      throw new WarehouseScopeError(
+        "One or more Credit Memos were not found " +
+        "or do not belong to your warehouse"
       );
     }
 
@@ -255,7 +295,44 @@ export async function PATCH(req: Request) {
     }
 
     // --- 3. PROCESS PREORDERS ---
-    const preorders = await PreOrder.find({ _id: { $in: preorderIds } }).session(session);
+    const poIds = preorderIds.map(String);
+
+    if (
+      poIds.some(
+        (id: string) => !mongoose.isValidObjectId(id)
+      ) ||
+      new Set(poIds).size !== poIds.length
+    ) {
+      throw new Error("Invalid or duplicate Preorder IDs");
+    }
+
+    const preorders = await PreOrder.find({
+      _id: { $in: poIds },
+      inventoryLocation: warehouseLocation,
+    }).session(session);
+    
+    if (preorders.length !== poIds.length) {
+      throw new WarehouseScopeError(
+        "One or more Preorders were not found " +
+        "or do not belong to your warehouse"
+      );
+    }
+
+    // Read the actual stored location without document hydration.
+    const storedPreorders = await PreOrder.find({
+      _id: { $in: poIds },
+      inventoryLocation: warehouseLocation,
+    })
+      .select("inventoryLocation")
+      .session(session)
+      .lean();
+
+    const storedLocations = new Map(
+      storedPreorders.map((po: any) => [
+        String(po._id),
+        po.inventoryLocation
+      ] as const)
+    );
     type PreorderReturnGroup = {
       inventoryLocation: InventoryLocation;
       inventoryId: string;
@@ -266,13 +343,41 @@ export async function PATCH(req: Request) {
     };
     const preorderGroups = new Map<string, PreorderReturnGroup>();
     for (const po of preorders) {
-      if (po.warehouseReturnProcessed) {
-        throw new Error(`Preorder ${po.number} has already been processed`);
+      if (po.status !== "delivered") {
+        throw new Error(
+          `Preorder ${po.number} must be delivered before reconciliation`
+        );
       }
-      const warehouse = resolveWarehouse(po.inventoryLocation);
+
+      if (po.warehouseReturnProcessed) {
+        throw new Error(
+          `Preorder ${po.number} has already been processed`
+        );
+      }
+
+      const storedLocation = storedLocations.get(
+        String(po._id)
+      );
+
+      if (!storedLocation) {
+        throw new Error(
+          `Missing stored inventory location for ${po.number}`
+        );
+      }
+
       const {
-        inventoryLocation, InventoryModel, inventoryModelName,
-      } = warehouse;
+        InventoryModel,
+        inventoryLocation: validatedLocation,
+      } = getStrictWarehouse(storedLocation);
+
+      const inventoryLocation =
+        validatedLocation as InventoryLocation;
+
+      const inventoryModelName =
+        inventoryLocation === "phoenix"
+          ? "ProductInventory"
+          : "ForeignInventory";
+
       for (const p of po.products) {
         const picked = Number(p.pickedQuantity ?? 0);
         const delivered = Number(p.deliveredQuantity ?? 0);
@@ -321,6 +426,16 @@ export async function PATCH(req: Request) {
         throw new Error(`Expected exactly one preorder aggregation for ${productId} in ${inventoryLocation}, reason: ${originalReason}. Found: ${matches.length}.`);
       }
       const agg = matches[0];
+      if (
+        !Number.isSafeInteger(Number(agg.totalPicked)) ||
+        Number(agg.totalPicked) !== group.totalDiff
+      ) {
+        throw new Error(
+          `Preorder quantity mismatch for product ${productId} ` +
+          `in ${inventoryLocation}. ` +
+          `Expected ${group.totalDiff}, received ${agg.totalPicked}.`
+        );
+      }
       const verifiedQty = Number(agg.verifiedQuantity);
       if (!Number.isSafeInteger(verifiedQty) || verifiedQty < 0 || verifiedQty > group.totalDiff) {
         throw new Error(`Invalid verified quantity for product ${productId} in ${inventoryLocation}`);
@@ -328,7 +443,7 @@ export async function PATCH(req: Request) {
       if (!["returned", "missing", "damaged"].includes(agg.newReason)) {
         throw new Error(`Invalid reconciliation reason: ${agg.newReason}`);
       }
-      const { InventoryModel } = resolveWarehouse(inventoryLocation);
+      const { InventoryModel } = getStrictWarehouse(inventoryLocation);
       const update: any = {
         $inc: { onRouteInventory: -group.totalDiff },
       };
@@ -758,10 +873,14 @@ export async function PATCH(req: Request) {
 
     const audits = await RouteAudit.find({
       _id: { $in: auditIds },
+      inventoryLocation: warehouseLocation,
     }).session(session);
-
+    
     if (audits.length !== auditIds.length) {
-      throw new Error("One or more Route Audits were not found");
+      throw new WarehouseScopeError(
+        "One or more Route Audits were not found " +
+        "or do not belong to your warehouse"
+      );
     }
 
     const auditGroups = new Map<string, {
@@ -922,9 +1041,20 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ success: true });
   } catch (error: any) {
     await session.abortTransaction();
+  
     console.error("Warehouse bulk receive error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  
+    return NextResponse.json(
+      {
+        error: error.message,
+      },
+      {
+        status: error instanceof WarehouseScopeError
+          ? 403
+          : 500,
+      }
+    );
   } finally {
-    session.endSession();
+    await session.endSession();
   }
 }

@@ -4,9 +4,87 @@ import { useState, useEffect, useMemo } from "react";
 import SignaturePad from "../ui/SignaturePad";
 import SubmitResultModal from "./SubmitResultModal";
 import { Status } from "./SubmitResultModal";
-import { normalizeWarehouseLocation } from "@/utils/warehouseLocation";
 
-export default function ReceiveRouteReturnsModal({ user, routeData, onClose, onCompleted }: any) {
+const VALID_LOCATIONS = [
+  "phoenix",
+  "tucson",
+  "yuma",
+  "elPaso",
+  "lasVegas",
+];
+
+export default function ReceiveRouteReturnsModal(props: any) {
+  const { routeData, onClose } = props;
+
+  const invalidDocuments = [
+    ...(routeData.creditMemos ?? []),
+    ...(routeData.preorders ?? []),
+    ...(routeData.audits ?? []),
+  ].filter(
+    (doc: any) =>
+      !VALID_LOCATIONS.includes(doc.inventoryLocation)
+  );
+
+  if (invalidDocuments.length > 0) {
+    return (
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+        <div className="bg-white p-6 rounded-xl shadow-xl w-[500px] max-w-[95vw]">
+
+          <h2 className="text-xl font-bold text-red-700 mb-4">
+            Inventory Location Required
+          </h2>
+
+          <p className="text-sm text-gray-600 mb-4">
+            The following documents have a missing or invalid
+            inventory location. Their original warehouse must
+            be confirmed before reconciliation.
+          </p>
+
+          <div className="max-h-60 overflow-auto space-y-2">
+            {invalidDocuments.map((doc: any) => (
+              <div
+                key={doc._id}
+                className="bg-red-50 rounded-lg p-3"
+              >
+                <p className="font-bold">
+                  {doc.number || doc.LRNumber || doc._id}
+                </p>
+
+                <p className="text-sm text-gray-600">
+                  Inventory: {doc.inventoryLocation || "Missing"}
+                </p>
+
+                <p className="text-sm text-gray-600">
+                  Route location:{" "}
+                  {doc.routeAssigned?.user?.location || "Unknown"}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex justify-end mt-4">
+            <button
+              onClick={onClose}
+              className="px-6 py-2 bg-gray-200 rounded-xl font-bold cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+
+        </div>
+      </div>
+    );
+  }
+
+  return <ReceiveRouteReturnsContent {...props} />;
+}
+
+function ReceiveRouteReturnsContent({
+  user,
+  routeData,
+  onClose,
+  onCompleted,
+}: any) {
   const [verifiedQuantities, setVerifiedQuantities] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(false);
   const [submitStatus, setSubmitStatus] = useState<Status | null>(null);
@@ -19,15 +97,7 @@ export default function ReceiveRouteReturnsModal({ user, routeData, onClose, onC
   const getAggKey = (productId: string, reason: string, type: string, inventoryLocation: string, inventoryId: string = "") => [type, inventoryLocation, inventoryId, productId, reason,].join("::");
   const getItemKey = (agg: any) => getAggKey(agg.productId, agg.sourceType === "au" ? `${agg.returnReason}::${agg.differenceType}` : agg.returnReason, agg.sourceType, agg.inventoryLocation, agg.inventoryId ?? "");
   const getWarehouseLocation = (doc: any): string => {
-    if (!doc.inventoryLocation) {
-      throw new Error(
-        `Missing inventory location for ${doc.number || doc._id
-        }`
-      );
-    }
-    return normalizeWarehouseLocation(
-      doc.inventoryLocation
-    );
+    return doc.inventoryLocation;
   };
 
   const aggregatedProducts = useMemo(() => {
@@ -209,8 +279,18 @@ export default function ReceiveRouteReturnsModal({ user, routeData, onClose, onC
           productId: agg.productId,
           inventoryId: agg.inventoryId ?? undefined,
           inventoryLocation: agg.inventoryLocation,
+
+          differenceType:
+            agg.sourceType === "au"
+              ? agg.differenceType
+              : undefined,
+
           originalReason: agg.returnReason,
-          newReason: reasonOverrides[key] || agg.returnReason,
+          newReason:
+            agg.sourceType === "au" &&
+              agg.differenceType === "shortage"
+              ? "returned"
+              : reasonOverrides[key] || agg.returnReason,
           totalPicked: agg.totalPicked,
           verifiedQuantity,
         };
@@ -282,7 +362,7 @@ export default function ReceiveRouteReturnsModal({ user, routeData, onClose, onC
                         value={reasonOverrides[key] || agg.returnReason}
                         onChange={(e) => setReasonOverrides(prev => ({ ...prev, [key]: e.target.value }))}
                         className={`text-sm font-bold capitalize outline-hidden border-b-2 bg-transparent cursor-pointer ${(reasonOverrides[key] || agg.returnReason) === 'good return' || (reasonOverrides[key] || agg.returnReason) === 'returned'
-                            ? 'text-green-600 border-green-600' : 'text-orange-500 border-orange-500'
+                          ? 'text-green-600 border-green-600' : 'text-orange-500 border-orange-500'
                           }`}
                       >
                         {agg.sourceType === "po" || agg.sourceType === "lr" ? (

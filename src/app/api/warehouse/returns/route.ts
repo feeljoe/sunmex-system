@@ -1,14 +1,20 @@
-import { connectToDatabase } from "@/lib/db";
 import CreditMemo from "@/models/CreditMemo";
 import PreOrder from "@/models/PreOrder";
 import LoadRequest from "@/models/LoadRequest";
 import RouteAudit from "@/models/RouteAudit";
 import { NextResponse } from "next/server";
 import { DateTime } from "luxon";
+import { getWarehouseReturnsAccess } from "@/lib/warehouse/returnsAccess";
 
 export async function GET(req: Request) {
   try {
-    await connectToDatabase();
+    const access = await getWarehouseReturnsAccess();
+
+    if (!access.ok) {
+      return access.response;
+    }
+
+    const warehouseLocation = access.inventoryLocation;
 
     const { searchParams } = new URL(req.url);
     const route = searchParams.get("route");
@@ -19,6 +25,7 @@ export async function GET(req: Request) {
 
     // --- CREDIT MEMOS ---
     const cmQuery: any = {
+      inventoryLocation: warehouseLocation,
       status: "received",
       directSale: null,
       routeAssigned: {
@@ -42,10 +49,24 @@ export async function GET(req: Request) {
     if (route) cmQuery.routeAssigned = route;
 
     const creditMemos = await CreditMemo.find(cmQuery)
-      .populate({ path: "routeAssigned", populate: { path: "user", select: "firstName lastName location" } })
-      .populate({ path: "products.product", populate: { path: "brand" } })
+      .select(
+        "-returnSignature -driverSignature -warehouseSignature -__v"
+      )
+      .populate({
+        path: "routeAssigned",
+        populate: {
+          path: "user",
+          select: "firstName lastName location",
+        },
+      })
+      .populate({
+        path: "products.product",
+        populate: {
+          path: "brand",
+        },
+      })
       .populate("client")
-      .populate("createdBy")
+      .populate("createdBy", "firstName lastName location role")
       .sort({ createdAt: -1 })
       .lean();
 
@@ -59,6 +80,7 @@ export async function GET(req: Request) {
 
     // --- PREORDERS ---
     const poQuery: any = {
+      inventoryLocation: warehouseLocation,
       status: "delivered",
       routeAssigned: {
         $exists: true,
@@ -79,15 +101,64 @@ export async function GET(req: Request) {
     };
 
     if (route) poQuery.routeAssigned = route;
-    poQuery.$or = [{ warehouseReturnProcessed: { $ne: true } }, { warehouseReturnProcessed: true }];
 
     const preorders = await PreOrder.find(poQuery)
-      .populate({ path: "routeAssigned", populate: { path: "user", select: "firstName lastName location" } })
-      .populate({ path: "products.productInventory", populate: { path: "product", populate: { path: "brand" } } })
+      .select(
+        "-deliverySignature -driverSignature -warehouseSignature -signature -__v"
+      )
+      .populate({
+        path: "routeAssigned",
+        populate: {
+          path: "user",
+          select: "firstName lastName location",
+        },
+      })
+      .populate({
+        path: "products.productInventory",
+        select: "-lots -__v",
+        populate: {
+          path: "product",
+          populate: {
+            path: "brand",
+          },
+        },
+      })
       .populate("client")
-      .populate("createdBy")
+      .populate("createdBy", "firstName lastName location role")
       .sort({ deliveredAt: -1 })
       .lean();
+
+    const preordersMissingDeviationReason = preorders
+      .filter((po: any) => !po.warehouseReturnProcessed)
+      .flatMap((po: any) =>
+        po.products
+          .filter((p: any) => {
+            const diff =
+              Number(p.pickedQuantity ?? 0) -
+              Number(p.deliveredQuantity ?? 0);
+
+            return diff > 0 && !p.deviationReason;
+          })
+          .map((p: any) => ({
+            preorderId: po._id,
+            preorderNumber: po.number,
+            inventoryLocation: po.inventoryLocation,
+            productInventoryId: p.productInventory?._id,
+            productName: p.productInventory?.product?.name,
+            pickedQuantity: p.pickedQuantity,
+            deliveredQuantity: p.deliveredQuantity,
+            difference:
+              Number(p.pickedQuantity ?? 0) -
+              Number(p.deliveredQuantity ?? 0),
+          }))
+      );
+
+    if (preordersMissingDeviationReason.length > 0) {
+      console.warn(
+        "Pending preorder returns missing deviation reason:",
+        preordersMissingDeviationReason
+      );
+    }
 
     const formattedPreorders = preorders
       .filter((po: any) => {
@@ -125,14 +196,35 @@ export async function GET(req: Request) {
     };
 
     if (route) lrQuery.routeAssigned = route;
-    lrQuery.$or = [{ warehouseReturnProcessed: { $ne: true } }, { warehouseReturnProcessed: true }];
 
-    const loadRequests = await LoadRequest.find(lrQuery)
-      .populate({ path: "routeAssigned", populate: { path: "user", select: "firstName lastName location" } })
-      .populate({ path: "products.product", populate: { path: "brand" } })
-      .populate("requestedBy")
-      .sort({ deliveredAt: -1 })
-      .lean();
+    const loadRequests =
+  warehouseLocation === "phoenix"
+    ? await LoadRequest.find(lrQuery)
+        .select(
+          "-signature -signatures -deliverySignature " +
+          "-driverSignature -warehouseSignature " +
+          "-returnSignature -__v"
+        )
+        .populate({
+          path: "routeAssigned",
+          populate: {
+            path: "user",
+            select: "firstName lastName location",
+          },
+        })
+        .populate({
+          path: "products.product",
+          populate: {
+            path: "brand",
+          },
+        })
+        .populate(
+          "requestedBy",
+          "firstName lastName location role"
+        )
+        .sort({ deliveredAt: -1 })
+        .lean()
+    : [];
 
     const formattedLRs = loadRequests
       .filter((lr: any) => {
@@ -153,23 +245,53 @@ export async function GET(req: Request) {
       .map((lr: any) => ({
         ...lr,
         type: "loadRequest",
-        status: lr.warehouseReturnProcessed ? "completed" : "pending"
+        inventoryLocation: "phoenix",
+        status: lr.warehouseReturnProcessed
+          ? "completed"
+          : "pending",
       }));
 
     // --- ROUTE AUDITS ---
     const auditQuery: any = {
-      routeAssigned: { $exists: true, $ne: null },
+      inventoryLocation: warehouseLocation,
+      routeAssigned: {
+        $exists: true,
+        $ne: null,
+      },
       $or: [
-        { status: "pending", createdAt: { $gte: startOfDay, $lte: endOfDay } },
-        { status: "completed", warehouseReceivedAt: { $gte: startOfDay, $lte: endOfDay } }
-      ]
+        {
+          status: "pending",
+        },
+        {
+          status: "completed",
+          warehouseReceivedAt: {
+            $gte: startOfDay,
+            $lte: endOfDay,
+          },
+        },
+      ],
     };
+
     if (route) auditQuery.routeAssigned = route;
 
     const audits = await RouteAudit.find(auditQuery)
-      .populate({ path: "routeAssigned", populate: { path: "user", select: "firstName lastName location" } })
-      .populate({ path: "products.product", populate: { path: "brand" } })
-      .populate("createdBy")
+      .select(
+        "-signature -signatures -driverSignature -warehouseSignature -returnSignature -__v"
+      )
+      .populate({
+        path: "routeAssigned",
+        populate: {
+          path: "user",
+          select: "firstName lastName location",
+        },
+      })
+      .populate({
+        path: "products.product",
+        populate: {
+          path: "brand",
+        },
+      })
+      .populate("createdBy", "firstName lastName location role")
       .sort({ createdAt: -1 })
       .lean();
 
@@ -184,6 +306,33 @@ export async function GET(req: Request) {
         id: doc._id, type: doc.type, route: doc.routeAssigned?._id, routeUserLocation: doc.routeAssigned?.user?.location,
       })));
     }
+    console.log("Warehouse returns summary:", {
+      fetched: {
+        creditMemos: creditMemos.length,
+        preorders: preorders.length,
+        loadRequests: loadRequests.length,
+        audits: audits.length,
+      },
+      pending: {
+        creditMemos: formattedCMs.filter(
+          (d: any) => d.status === "pending"
+        ).length,
+        preorders: formattedPreorders.filter(
+          (d: any) => d.status === "pending"
+        ).length,
+        loadRequests: formattedLRs.filter(
+          (d: any) => d.status === "pending"
+        ).length,
+        audits: formattedAudits.filter(
+          (d: any) => d.status === "pending"
+        ).length,
+      },
+      totalReturned:
+        formattedCMs.length +
+        formattedPreorders.length +
+        formattedLRs.length +
+        formattedAudits.length,
+    });
     return NextResponse.json({
       items: [...formattedCMs, ...formattedPreorders, ...formattedLRs, ...formattedAudits],
       total: formattedCMs.length + formattedPreorders.length + formattedLRs.length + formattedAudits.length
