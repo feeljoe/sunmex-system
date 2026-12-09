@@ -99,9 +99,15 @@ export function PreordersTable({ userRole, userId }: { userRole: string, userId:
   }, []);
 
   // API Call - Only triggered when apiDates change or reload() is called
-  const { items: fetchedItems, reload, loading } = useList("/api/preOrders", {
+  const {
+    items: fetchedItems,
+    total: serverTotal,
+    reload,
+    loading,
+  } = useList("/api/preOrders", {
     fromDate: apiDates.from,
     toDate: apiDates.to,
+    view: "table",
   });
 
   useEffect(() => {
@@ -125,16 +131,9 @@ export function PreordersTable({ userRole, userId }: { userRole: string, userId:
       setSubmitStatus("loading");
       setMessage("Loading Data...");
     } else {
-      const timer = setTimeout(() => {
-        setSubmitStatus((prev) => {
-          if (prev === "loading") {
-            setMessage("");
-            return null;
-          }
-          return prev;
-        });
-      }, 500); // 0.5s delay guarantees the user sees the snappy animation
-      return () => clearTimeout(timer);
+      setSubmitStatus((prev) =>
+        prev === "loading" ? null : prev
+      );
     }
   }, [loading]);
 

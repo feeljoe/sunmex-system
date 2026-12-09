@@ -45,14 +45,32 @@ export default function WarehouseReturnsTable({ user }: any) {
                 if (finalProducts.length === 0) return;
                 expectedUI = Math.round(finalProducts.reduce((sum: any, p: any) => sum + ((p.pickedQuantity || 0) - (p.deliveredQuantity || 0)), 0));
             } else if (r.type === "loadRequest") {
-                // NEW: Load Request Logic
                 finalProducts = r.products.filter((p: any) => {
-                    const diff = (p.assembledQuantity || 0) - (p.deliveredQuantity || 0);
-                    return diff > 0 && !!p.differenceReason;
+                  const approved = Number(p.approvedQuantity ?? 0);
+                  const assembled = Number(p.assembledQuantity ?? 0);
+                  const delivered = Number(p.deliveredQuantity ?? 0);
+              
+                  const unassembled = approved - assembled;
+                  const undelivered = assembled - delivered;
+              
+                  return unassembled > 0 || undelivered > 0;
                 });
+              
                 if (finalProducts.length === 0) return;
-                expectedUI = Math.round(finalProducts.reduce((sum: any, p: any) => sum + ((p.assembledQuantity || 0) - (p.deliveredQuantity || 0)), 0));
-            } else if (r.type === "audit") {
+              
+                // Only physically undelivered products need to
+                // be counted as returning from the truck.
+                expectedUI = finalProducts.reduce(
+                  (sum: number, p: any) =>
+                    sum +
+                    Math.max(
+                      0,
+                      Number(p.assembledQuantity ?? 0) -
+                        Number(p.deliveredQuantity ?? 0)
+                    ),
+                  0
+                );
+              } else if (r.type === "audit") {
                 finalProducts = r.products.filter((p: any) => p.difference !== 0);
                 if (finalProducts.length > 0) {
                     expectedUI = Math.round(finalProducts.reduce((sum: number, p: any) => sum + Math.abs(p.difference), 0));

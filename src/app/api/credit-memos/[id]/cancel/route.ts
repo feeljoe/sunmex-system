@@ -3,46 +3,47 @@ import { connectToDatabase } from "@/lib/db";
 import CreditMemo from "@/models/CreditMemo";
 import mongoose from "mongoose";
 import { getInventoryModel, normalizeInventoryLocation } from "@/utils/inventoryResolver";
+import { validateQuantity } from "@/lib/inventory/validateQuantity";
 
 export async function PATCH(
   req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-    await connectToDatabase();
+  await connectToDatabase();
 
-    const { id } = await context.params;
+  const { id } = await context.params;
 
-    // ✅ Validate Mongo ID
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return NextResponse.json(
-        { message: "Invalid credit memo ID" },
-        { status: 400 }
-      );
-    }
+  // ✅ Validate Mongo ID
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return NextResponse.json(
+      { message: "Invalid credit memo ID" },
+      { status: 400 }
+    );
+  }
 
-    const body = await req.json();
-    const { action, cancelReason, cancelledBy } = body;
+  const body = await req.json();
+  const { action, cancelReason, cancelledBy } = body;
 
-    // ✅ Validate action
-    if (action !== "cancel") {
-      return NextResponse.json(
-        { message: "Invalid action" },
-        { status: 400 }
-      );
-    }
+  // ✅ Validate action
+  if (action !== "cancel") {
+    return NextResponse.json(
+      { message: "Invalid action" },
+      { status: 400 }
+    );
+  }
 
-    // ✅ Validate required fields
-    if (!cancelReason || !cancelledBy) {
-      return NextResponse.json(
-        { message: "Cancel reason and cancelledBy are required" },
-        { status: 400 }
-      );
-    }
+  // ✅ Validate required fields
+  if (!cancelReason || !cancelledBy) {
+    return NextResponse.json(
+      { message: "Cancel reason and cancelledBy are required" },
+      { status: 400 }
+    );
+  }
 
-    const session = await mongoose.startSession();
-    session.startTransaction();
+  const session = await mongoose.startSession();
+  session.startTransaction();
 
-    try {
+  try {
 
     const creditMemo = await CreditMemo.findById(id).session(session);
 
@@ -65,30 +66,50 @@ export async function PATCH(
       );
     }
 
-    if(!["pending", "received"].includes(creditMemo.status)){
+    if (!["pending", "received"].includes(creditMemo.status)) {
       throw new Error(`Credit memo cannot be cancelled from status ${creditMemo.status}`);
     }
 
     const inventoryLocation = normalizeInventoryLocation(creditMemo.inventoryLocation);
     const isForeignInventory = inventoryLocation !== "phoenix";
     const InventoryModel = getInventoryModel(inventoryLocation);
+    if (creditMemo.warehouseStatus === "completed") {
+      throw new Error(
+        "This Credit Memo has already been reconciled by the " +
+        "warehouse and cannot be cancelled directly"
+      );
+    }
 
-    if(wasReceived) {
-      for(const item of creditMemo.products) {
-        const receivedQty = Math.round(Number(item.pickedQuantity || item.returnedQuantity || 0));
+    if (creditMemo.paymentProcessed) {
+      throw new Error(
+        "This Credit Memo has already been applied to a payment"
+      );
+    }
 
-        if(receivedQty <=0) {
+    if (creditMemo.directSale) {
+      throw new Error(
+        "Direct Sale Credit Memos require a separate reversal process"
+      );
+    }
+
+    if (wasReceived) {
+      for (const item of creditMemo.products) {
+        const receivedQty = validateQuantity(
+          item.pickedQuantity ?? 0,
+          "Received quantity"
+        );
+        if (receivedQty <= 0) {
           continue;
         }
 
-        const inventoryQuery: any ={
+        const inventoryQuery: any = {
           product: item.product,
           onRouteInventory: {
             $gte: receivedQty,
           },
         };
 
-        if(isForeignInventory) {
+        if (isForeignInventory) {
           inventoryQuery.location = inventoryLocation;
         }
 
@@ -104,21 +125,21 @@ export async function PATCH(
           }
         );
 
-        if(!updatedInventory) {
+        if (!updatedInventory) {
           const existingQuery: any = {
             product: item.product,
           };
-          if(isForeignInventory){
+          if (isForeignInventory) {
             existingQuery.location = inventoryLocation;
           }
 
           const existingInventory = await InventoryModel.findOne(existingQuery).session(session);
           const productName = `${item.product?.brand?.name} ${item.product?.name} ${item.product?.weight}${item.product?.unit?.toUpperCase()}`;
-          if(!existingInventory) {
+          if (!existingInventory) {
             throw new Error(`Inventory record not found for product ${productName} in ${inventoryLocation}`);
           }
 
-          throw new Error (`Cannot cancel this credit memo because only ${existingInventory.onRouteInventory || 0} units are currently onRoute but ${receivedQty} units need to be reversed. The credit memo may already have been reconciled by the warehouse.`);
+          throw new Error(`Cannot cancel this credit memo because only ${existingInventory.onRouteInventory || 0} units are currently onRoute but ${receivedQty} units need to be reversed. The credit memo may already have been reconciled by the warehouse.`);
         }
       }
     }
@@ -130,7 +151,7 @@ export async function PATCH(
     creditMemo.cancelledAt = new Date();
     creditMemo.preorder = null;
 
-    await creditMemo.save({session,});
+    await creditMemo.save({ session, });
 
     await session.commitTransaction();
 
@@ -140,8 +161,8 @@ export async function PATCH(
       inventoryLocation,
       inventoryModel: isForeignInventory ? "Foreign Inventory" : "ProductInventory",
       creditMemo,
-     },
-    { status: 200 });
+    },
+      { status: 200 });
 
   } catch (error: any) {
     await session.abortTransaction();
@@ -150,7 +171,7 @@ export async function PATCH(
       { message: error.message || "Internal server error" },
       { status: 400 }
     );
-  }finally {
+  } finally {
     await session.endSession();
   }
 }

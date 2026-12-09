@@ -17,6 +17,7 @@ export async function GET(req: Request) {
   try {
     await connectToDatabase();
     const { searchParams } = new URL(req.url);
+    const lightweight = searchParams.get("view") === "table";
 
     const routeId = searchParams.get("routeId");
     const page = Math.max(Number(searchParams.get("page")) || 1, 1);
@@ -143,32 +144,48 @@ export async function GET(req: Request) {
     const skip = (page - 1) * limit;
 
     const [items, total] = await Promise.all([
-      PreOrder.find(matchQuery)
-        .sort({ _id: -1 }) 
-        .skip(skip)
-        .limit(limit)
-        .populate({
-          path: "client",
-          populate: [{ path: "billingAddress" }, { path: "paymentTerm" }],
-        })
-        .populate({
-          path: "routeAssigned",
-          populate: { path: "user" },
-        })
-        .populate("createdBy", "firstName lastName")
-        .populate("deliveredBy", "firstName lastName")
-        .populate("assembledBy", "firstName lastName")
-        .populate("cancelledBy", "firstName lastName")
-        .populate({
-          path: "products.productInventory",
-          populate: {
-            path: "product",
-            populate: { path: "brand" },
-          },
-        })
-        .lean(),
-      PreOrder.countDocuments(matchQuery)
-    ]);
+  PreOrder.find(matchQuery)
+    .select(
+      lightweight
+        ? "-deliverySignature -products.lotAllocations -products.pickedLotAllocations -payments.dateChangeHistory"
+        : ""
+    )
+    .sort({ _id: -1 })
+    .skip(skip)
+    .limit(limit)
+    .populate({
+      path: "client",
+      populate: {
+        path: "paymentTerm",
+      },
+    })
+    .populate({
+      path: "routeAssigned",
+      select: lightweight ? "code type user" : "",
+      populate: {
+        path: "user",
+        select: "firstName lastName location",
+      },
+    })
+    .populate("createdBy", "firstName lastName")
+    .populate("deliveredBy", "firstName lastName")
+    .populate("assembledBy", "firstName lastName")
+    .populate("cancelledBy", "firstName lastName")
+    .populate({
+      path: "products.productInventory",
+      select: lightweight ? "-lots" : "",
+      populate: {
+        path: "product",
+        select: lightweight ? "-image" : "",
+        populate: {
+          path: "brand",
+        },
+      },
+    })
+    .lean(),
+
+  PreOrder.countDocuments(matchQuery),
+]);
 
     return NextResponse.json({
       items,

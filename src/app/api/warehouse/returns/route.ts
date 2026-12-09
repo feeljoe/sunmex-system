@@ -9,7 +9,7 @@ import { DateTime } from "luxon";
 export async function GET(req: Request) {
   try {
     await connectToDatabase();
-    
+
     const { searchParams } = new URL(req.url);
     const route = searchParams.get("route");
 
@@ -19,14 +19,26 @@ export async function GET(req: Request) {
 
     // --- CREDIT MEMOS ---
     const cmQuery: any = {
-      status: "received", 
-      directSale: null, 
-      routeAssigned: {$exists: true, $ne: null},
+      status: "received",
+      directSale: null,
+      routeAssigned: {
+        $exists: true,
+        $ne: null,
+      },
       $or: [
-        { warehouseStatus: "pending", returnedAt: {$gte: startOfDay, $lte: endOfDay } },
-        { warehouseStatus: "completed", warehouseReceivedAt: {$gte: startOfDay, $lte: endOfDay } }
-      ]
+        {
+          warehouseStatus: { $ne: "completed" },
+        },
+        {
+          warehouseStatus: "completed",
+          warehouseReceivedAt: {
+            $gte: startOfDay,
+            $lte: endOfDay,
+          },
+        },
+      ],
     };
+
     if (route) cmQuery.routeAssigned = route;
 
     const creditMemos = await CreditMemo.find(cmQuery)
@@ -39,17 +51,34 @@ export async function GET(req: Request) {
 
     const formattedCMs = creditMemos
       .filter((cm: any) => cm.routeAssigned?.type !== "vendor")
-      .map((cm: any) => ({ 
-        ...cm, 
+      .map((cm: any) => ({
+        ...cm,
         type: "creditMemo",
         status: cm.warehouseStatus === "completed" ? "completed" : "pending"
       }));
 
     // --- PREORDERS ---
-    const poQuery: any = { 
-      status: "delivered", routeAssigned: {$exists: true, $ne: null}, deliveredAt: { $gte: startOfDay, $lte: endOfDay }
+    const poQuery: any = {
+      status: "delivered",
+      routeAssigned: {
+        $exists: true,
+        $ne: null,
+      },
+      $or: [
+        {
+          warehouseReturnProcessed: { $ne: true },
+        },
+        {
+          warehouseReturnProcessed: true,
+          deliveredAt: {
+            $gte: startOfDay,
+            $lte: endOfDay,
+          },
+        },
+      ],
     };
-    if(route) poQuery.routeAssigned = route;
+
+    if (route) poQuery.routeAssigned = route;
     poQuery.$or = [{ warehouseReturnProcessed: { $ne: true } }, { warehouseReturnProcessed: true }];
 
     const preorders = await PreOrder.find(poQuery)
@@ -63,22 +92,39 @@ export async function GET(req: Request) {
     const formattedPreorders = preorders
       .filter((po: any) => {
         if (po.routeAssigned?.type === "vendor") return false;
-        if(!po.warehouseReturnProcessed) {
+        if (!po.warehouseReturnProcessed) {
           return po.products.some((p: any) => (p.pickedQuantity || 0) > (p.deliveredQuantity || 0));
         }
         return true;
       })
-      .map((po: any) => ({ 
-        ...po, 
+      .map((po: any) => ({
+        ...po,
         type: "preorder",
-        status: po.warehouseReturnProcessed ? "completed": "pending"
+        status: po.warehouseReturnProcessed ? "completed" : "pending"
       }));
 
     // --- LOAD REQUESTS ---
-    const lrQuery: any = { 
-      status: "delivered", routeAssigned: {$exists: true, $ne: null}, updatedAt: { $gte: startOfDay, $lte: endOfDay }
+    const lrQuery: any = {
+      status: "delivered",
+      routeAssigned: {
+        $exists: true,
+        $ne: null,
+      },
+      $or: [
+        {
+          warehouseReturnProcessed: { $ne: true },
+        },
+        {
+          warehouseReturnProcessed: true,
+          updatedAt: {
+            $gte: startOfDay,
+            $lte: endOfDay,
+          },
+        },
+      ],
     };
-    if(route) lrQuery.routeAssigned = route;
+
+    if (route) lrQuery.routeAssigned = route;
     lrQuery.$or = [{ warehouseReturnProcessed: { $ne: true } }, { warehouseReturnProcessed: true }];
 
     const loadRequests = await LoadRequest.find(lrQuery)
@@ -90,20 +136,29 @@ export async function GET(req: Request) {
 
     const formattedLRs = loadRequests
       .filter((lr: any) => {
-        if(!lr.warehouseReturnProcessed) {
-          return lr.products.some((p: any) => (p.assembledQuantity || 0) > (p.deliveredQuantity || 0));
+        if (!lr.warehouseReturnProcessed) {
+          return lr.products.some((p: any) => {
+            const approved = Number(p.approvedQuantity ?? 0);
+            const assembled = Number(p.assembledQuantity ?? 0);
+            const delivered = Number(p.deliveredQuantity ?? 0);
+
+            const unassembled = approved - assembled;
+            const undelivered = assembled - delivered;
+
+            return unassembled > 0 || undelivered > 0;
+          });
         }
         return true;
       })
-      .map((lr: any) => ({ 
-        ...lr, 
+      .map((lr: any) => ({
+        ...lr,
         type: "loadRequest",
-        status: lr.warehouseReturnProcessed ? "completed": "pending"
+        status: lr.warehouseReturnProcessed ? "completed" : "pending"
       }));
 
     // --- ROUTE AUDITS ---
     const auditQuery: any = {
-      routeAssigned: {$exists: true, $ne: null},
+      routeAssigned: { $exists: true, $ne: null },
       $or: [
         { status: "pending", createdAt: { $gte: startOfDay, $lte: endOfDay } },
         { status: "completed", warehouseReceivedAt: { $gte: startOfDay, $lte: endOfDay } }
@@ -124,7 +179,7 @@ export async function GET(req: Request) {
       ...formattedPreorders,
       ...formattedAudits,
     ].filter((doc: any) => doc.status === "pending" && !doc.inventoryLocation);
-    if(missingLocations.length > 0) {
+    if (missingLocations.length > 0) {
       console.log("Warehouse returns missing inventoryLocations: ", missingLocations.map((doc: any) => ({
         id: doc._id, type: doc.type, route: doc.routeAssigned?._id, routeUserLocation: doc.routeAssigned?.user?.location,
       })));

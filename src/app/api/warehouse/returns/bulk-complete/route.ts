@@ -8,16 +8,16 @@ import { NextResponse } from "next/server";
 import RouteAudit from "@/models/RouteAudit";
 import { getOutstandingLoadRequestLots } from "@/lib/inventory/reconcileLoadRequestLots";
 import ForeignInventory
- from "@/models/ForeignInventory";
+  from "@/models/ForeignInventory";
 import { normalizeInventoryLocation, getInventoryModel } from "@/utils/inventoryResolver";
 
 type InventoryLocation =
-| "phoenix"
-| "tucson"
-| "yuma"
-| "elPaso"
-| "lasVegas";
-function resolveWarehouse(location:string | null | undefined) {
+  | "phoenix"
+  | "tucson"
+  | "yuma"
+  | "elPaso"
+  | "lasVegas";
+function resolveWarehouse(location: string | null | undefined) {
   const inventoryLocation = normalizeInventoryLocation(location) as InventoryLocation;
   const InventoryModel = inventoryLocation === "phoenix" ? ProductInventory : ForeignInventory;
   return {
@@ -70,29 +70,143 @@ export async function PATCH(req: Request) {
     } = body;
 
     // 1. Fetch all the actual Credit Memo documents we are updating
-    const creditMemos = await CreditMemo.find({_id: {$in: creditMemoIds},}).session(session);
+    const cmIds = creditMemoIds.map(String);
+
+    if (
+      cmIds.some(
+        (id: string) => !mongoose.isValidObjectId(id)
+      ) ||
+      new Set(cmIds).size !== cmIds.length
+    ) {
+      throw new Error("Invalid or duplicate Credit Memo IDs");
+    }
+
+    const creditMemos = await CreditMemo.find({
+      _id: { $in: cmIds },
+    }).session(session);
+
+    if (creditMemos.length !== cmIds.length) {
+      throw new Error(
+        "One or more Credit Memos were not found"
+      );
+    }
+
+    for (const cm of creditMemos) {
+      if (cm.status !== "received") {
+        throw new Error(
+          `Credit Memo ${cm.number} has not been received`
+        );
+      }
+
+      if (cm.warehouseStatus === "completed") {
+        throw new Error(
+          `Credit Memo ${cm.number} has already been reconciled`
+        );
+      }
+    }
+    const expectedCMGroups = new Map<string, number>();
+
+    const getCMKey = (
+      location: string,
+      productId: string,
+      reason: string
+    ) => {
+      return `${location}::${productId}::${reason}`;
+    };
+
+    for (const cm of creditMemos) {
+      const location = normalizeInventoryLocation(
+        cm.inventoryLocation
+      );
+
+      for (const line of cm.products) {
+        const pickedQty = Number(line.pickedQuantity ?? 0);
+
+        if (
+          !Number.isSafeInteger(pickedQty) ||
+          pickedQty < 0
+        ) {
+          throw new Error(
+            `Invalid picked quantity in ${cm.number}`
+          );
+        }
+
+        if (pickedQty === 0) continue;
+
+        const key = getCMKey(
+          location,
+          String(line.product),
+          String(line.returnReason)
+        );
+
+        expectedCMGroups.set(
+          key,
+          (expectedCMGroups.get(key) ?? 0) + pickedQty
+        );
+      }
+    }
+
+    const suppliedCMGroups = new Set<string>();
+
     for (const agg of aggregatedProducts) {
-      if(["preorder", "po", "audit", "au", "loadRequest", "lr"].includes(agg.sourceType)){
+      if (!["cm", "creditMemo"].includes(agg.sourceType)) {
         continue;
       }
-      if(!agg.inventoryLocation) {
+
+      const key = getCMKey(
+        agg.inventoryLocation,
+        String(agg.productId),
+        agg.originalReason
+      );
+
+      if (suppliedCMGroups.has(key)) {
+        throw new Error(
+          `Duplicate Credit Memo aggregation: ${key}`
+        );
+      }
+
+      suppliedCMGroups.add(key);
+
+      const expected = expectedCMGroups.get(key);
+
+      if (
+        expected === undefined ||
+        Number(agg.totalPicked) !== expected
+      ) {
+        throw new Error(
+          `Credit Memo aggregation mismatch: ${key}`
+        );
+      }
+    }
+
+    if (suppliedCMGroups.size !== expectedCMGroups.size) {
+      throw new Error(
+        "Not all Credit Memo products were included"
+      );
+    }
+
+    for (const agg of aggregatedProducts) {
+      if (["preorder", "po", "audit", "au", "loadRequest", "lr"].includes(agg.sourceType)) {
+        continue;
+      }
+      if (!agg.inventoryLocation) {
         throw new Error(`Missing inventory location for Credit Memo Product ${agg.productId}`);
       }
       const warehouse = resolveWarehouse(agg.inventoryLocation);
       const {
         inventoryLocation, InventoryModel
       } = warehouse;
-      const matchingLines: Array<{cm: any; line: any;}> = [];
+      const matchingLines: Array<{ cm: any; line: any; }> = [];
       for (const cm of creditMemos) {
         const cmLocation = resolveWarehouse(cm.inventoryLocation).inventoryLocation;
-        if(cmLocation !== inventoryLocation) continue;
-        for(const line of cm.products) {
-          if(String(line.product) === String(agg.productId) && line.returnReason === agg.originalReason) {
-            matchingLines.push({cm, line});
+        if (cmLocation !== inventoryLocation) continue;
+        for (const line of cm.products) {
+          if (String(line.product) === String(agg.productId) && line.returnReason === agg.originalReason) {
+            matchingLines.push({ cm, line });
           }
         }
       }
-      if(matchingLines.length === 0) {
+      if (matchingLines.length === 0) {
         throw new Error(`No matching Credit Memo Lines for ${agg.productId} in ${inventoryLocation}`);
       }
       const pickedQty = matchingLines.reduce((total, { line }) => total + Number(line.pickedQuantity ?? 0), 0);
@@ -100,7 +214,7 @@ export async function PATCH(req: Request) {
       if (!Number.isSafeInteger(pickedQty) || pickedQty < 0 || !Number.isSafeInteger(verifiedQty) || verifiedQty < 0 || verifiedQty > pickedQty) {
         throw new Error(`Invalid Credit Memo Quantities for ${agg.productId}`);
       }
-      if(!Number.isSafeInteger(Number(agg.totalPicked)) || Number(agg.totalPicked) !== pickedQty) {
+      if (!Number.isSafeInteger(Number(agg.totalPicked)) || Number(agg.totalPicked) !== pickedQty) {
         throw new Error(`Credit Memo quantity mismatch for ${agg.productId} in ${inventoryLocation}`);
       }
       if (!["good return", "returned", "credit memo"].includes(agg.newReason)) {
@@ -111,48 +225,48 @@ export async function PATCH(req: Request) {
           onRouteInventory: -pickedQty,
         },
       };
-      if(agg.newReason === "good return" || agg.newReason === "returned") {
+      if (agg.newReason === "good return" || agg.newReason === "returned") {
         invUpdate.$inc.currentInventory = verifiedQty;
       }
       const inventoryFilter: any = {
-        product: agg.productId, onRouteInventory: {$gte: pickedQty},
+        product: agg.productId, onRouteInventory: { $gte: pickedQty },
       };
-      if(inventoryLocation !== "phoenix") {
+      if (inventoryLocation !== "phoenix") {
         inventoryFilter.location = inventoryLocation;
       }
-      const result = await InventoryModel.updateOne(inventoryFilter, invUpdate, {session});
-      if(result.matchedCount !== 1) {
+      const result = await InventoryModel.updateOne(inventoryFilter, invUpdate, { session });
+      if (result.matchedCount !== 1) {
         throw new Error(`Credit Memo inventory update failed for product ${agg.productId} in ${inventoryLocation}. Inventory may be missing or onRouteInventory insufficient.`);
       }
       let remainingVerified = verifiedQty;
-      for (const {line} of matchingLines) {
+      for (const { line } of matchingLines) {
         const originalQty = Number(line.pickedQuantity ?? 0);
         const assignedVerified = Math.min(originalQty, remainingVerified);
         line.warehouseVerifiedQuantity = assignedVerified;
         line.returnReason = agg.newReason;
         remainingVerified -= assignedVerified;
       }
-      if(remainingVerified !== 0) {
+      if (remainingVerified !== 0) {
         throw new Error(`Credit Memo verified quantity distribution failed`);
       }
       console.log("CREDIT MEMO RECONCILED: ", {
-          inventoryLocation, productId: agg.productId, pickedQty, verifiedQty, newReason: agg.newReason,
+        inventoryLocation, productId: agg.productId, pickedQty, verifiedQty, newReason: agg.newReason,
       });
     }
 
     // --- 3. PROCESS PREORDERS ---
-    const preorders = await PreOrder.find({_id: {$in: preorderIds}}).session(session);
+    const preorders = await PreOrder.find({ _id: { $in: preorderIds } }).session(session);
     type PreorderReturnGroup = {
       inventoryLocation: InventoryLocation;
       inventoryId: string;
       productId: string;
       originalReason: string;
       totalDiff: number;
-      lines: Array<{po: any; p: any;}>;
+      lines: Array<{ po: any; p: any; }>;
     };
     const preorderGroups = new Map<string, PreorderReturnGroup>();
     for (const po of preorders) {
-      if(po.warehouseReturnProcessed) {
+      if (po.warehouseReturnProcessed) {
         throw new Error(`Preorder ${po.number} has already been processed`);
       }
       const warehouse = resolveWarehouse(po.inventoryLocation);
@@ -162,27 +276,27 @@ export async function PATCH(req: Request) {
       for (const p of po.products) {
         const picked = Number(p.pickedQuantity ?? 0);
         const delivered = Number(p.deliveredQuantity ?? 0);
-        if(!Number.isSafeInteger(picked) || !Number.isSafeInteger(delivered) || picked < 0 || delivered < 0 || delivered > picked) {
+        if (!Number.isSafeInteger(picked) || !Number.isSafeInteger(delivered) || picked < 0 || delivered < 0 || delivered > picked) {
           throw new Error(`Invalid quantities in Preorder ${po.number}`);
         }
         const diff = picked - delivered;
         if (diff <= 0) continue;
-        if(!p.deviationReason) {
+        if (!p.deviationReason) {
           throw new Error(`Preorder ${po.number} has an undelivered product without a deviation reason`);
         }
         const lineModelName = p.inventoryModel || inventoryModelName;
-        if(lineModelName !== inventoryModelName) {
+        if (lineModelName !== inventoryModelName) {
           throw new Error(`Inventory model mismatch for preorder ${po.number}. Expected: ${inventoryModelName}, got: ${lineModelName}`);
         }
         const inventoryId = String(p.productInventory);
-        if(!mongoose.isValidObjectId(inventoryId)) {
+        if (!mongoose.isValidObjectId(inventoryId)) {
           throw new Error(`Invalid inventory reference in preorder ${po.number}`);
         }
         const inventory = await InventoryModel.findById(inventoryId).select("product location").session(session);
-        if(!inventory) {
+        if (!inventory) {
           throw new Error(`Inventory ${inventoryId} not found in ${inventoryLocation} for preorder ${po.number}`);
         }
-        if(inventoryLocation !== "phoenix" && inventory.location !== inventoryLocation){
+        if (inventoryLocation !== "phoenix" && inventory.location !== inventoryLocation) {
           throw new Error(`Foreign inventory location mismatch in preorder ${po.number}`);
         }
         const productId = String(inventory.product);
@@ -190,18 +304,18 @@ export async function PATCH(req: Request) {
         const key = [
           inventoryLocation, inventoryId, originalReason,
         ].join("::");
-        if (!preorderGroups.has(key)){
+        if (!preorderGroups.has(key)) {
           preorderGroups.set(key, {
             inventoryLocation, inventoryId, productId, originalReason, totalDiff: 0, lines: [],
           });
         }
         const group = preorderGroups.get(key)!;
         group.totalDiff += diff;
-        group.lines.push({po, p});
+        group.lines.push({ po, p });
       }
     }
-    for (const group of preorderGroups.values()){
-      const {inventoryLocation, inventoryId, productId, originalReason} = group;
+    for (const group of preorderGroups.values()) {
+      const { inventoryLocation, inventoryId, productId, originalReason } = group;
       const matches = aggregatedProducts.filter((a: any) => ["preorder", "po"].includes(a.sourceType) && String(a.productId) === productId && String(a.inventoryId) === inventoryId && a.originalReason === originalReason && a.inventoryLocation === inventoryLocation);
       if (matches.length !== 1) {
         throw new Error(`Expected exactly one preorder aggregation for ${productId} in ${inventoryLocation}, reason: ${originalReason}. Found: ${matches.length}.`);
@@ -216,7 +330,7 @@ export async function PATCH(req: Request) {
       }
       const { InventoryModel } = resolveWarehouse(inventoryLocation);
       const update: any = {
-        $inc: {onRouteInventory: -group.totalDiff},
+        $inc: { onRouteInventory: -group.totalDiff },
       };
       if (agg.newReason === "returned" || agg.newReason === "missing") {
         update.$inc.currentInventory = verifiedQty;
@@ -231,11 +345,11 @@ export async function PATCH(req: Request) {
       if (inventoryLocation !== "phoenix") {
         inventoryFilter.location = inventoryLocation;
       }
-      const result = await InventoryModel.updateOne(inventoryFilter, update, {session});
-      if(result.matchedCount !== 1) {
+      const result = await InventoryModel.updateOne(inventoryFilter, update, { session });
+      if (result.matchedCount !== 1) {
         throw new Error(`Inventory reconciliation failed for ${productId} in ${inventoryLocation}. Insufficient on-route quantity or missing inventory`);
       }
-      for (const { p } of group.lines){
+      for (const { p } of group.lines) {
         p.deviationReason = agg.newReason;
       }
       console.log("PREORDER RECONCILED: ", {
@@ -244,7 +358,7 @@ export async function PATCH(req: Request) {
     }
     for (const po of preorders) {
       po.warehouseReturnProcessed = true;
-      await po.save({session});
+      await po.save({ session });
     }
 
 
@@ -638,171 +752,171 @@ export async function PATCH(req: Request) {
     }
 
     // ============================================================
-// 6. PROCESS ROUTE AUDITS
-// Warehouse-aware reconciliation
-// ============================================================
+    // 6. PROCESS ROUTE AUDITS
+    // Warehouse-aware reconciliation
+    // ============================================================
 
-const audits = await RouteAudit.find({
-  _id: { $in: auditIds },
-}).session(session);
+    const audits = await RouteAudit.find({
+      _id: { $in: auditIds },
+    }).session(session);
 
-if (audits.length !== auditIds.length) {
-  throw new Error("One or more Route Audits were not found");
-}
+    if (audits.length !== auditIds.length) {
+      throw new Error("One or more Route Audits were not found");
+    }
 
-const auditGroups = new Map<string, {
-  inventoryLocation: string;
-  productId: string;
-  originalReason: string;
-  totalExpected: number;
-  lines: Array<{ au: any; p: any; diff: number }>;
-}>();
+    const auditGroups = new Map<string, {
+      inventoryLocation: string;
+      productId: string;
+      originalReason: string;
+      totalExpected: number;
+      lines: Array<{ au: any; p: any; diff: number }>;
+    }>();
 
-for (const au of audits) {
-  if (au.status === "completed") {
-    throw new Error(
-      `Route Audit ${au._id} is already completed`
-    );
-  }
+    for (const au of audits) {
+      if (au.status === "completed") {
+        throw new Error(
+          `Route Audit ${au._id} is already completed`
+        );
+      }
 
-  const { inventoryLocation } = getStrictWarehouse(
-    au.inventoryLocation
-  );
-
-  for (const p of au.products) {
-    const signedDiff = Number(p.difference ?? 0);
-
-    if (
-      !Number.isSafeInteger(signedDiff)
-    ) {
-      throw new Error(
-        `Invalid difference in Route Audit ${au._id}`
+      const { inventoryLocation } = getStrictWarehouse(
+        au.inventoryLocation
       );
+
+      for (const p of au.products) {
+        const signedDiff = Number(p.difference ?? 0);
+
+        if (
+          !Number.isSafeInteger(signedDiff)
+        ) {
+          throw new Error(
+            `Invalid difference in Route Audit ${au._id}`
+          );
+        }
+
+        if (signedDiff === 0) continue;
+
+        if (signedDiff < 0) {
+          throw new Error(
+            `Route Audit ${au._id} contains extra inventory. ` +
+            `Extra-inventory reconciliation must be configured separately.`
+          );
+        }
+
+        const productId = String(p.product);
+        const originalReason = String(p.reason ?? "");
+
+        const key = [
+          inventoryLocation,
+          productId,
+          originalReason,
+          "shortage",
+        ].join("::");
+
+        if (!auditGroups.has(key)) {
+          auditGroups.set(key, {
+            inventoryLocation,
+            productId,
+            originalReason,
+            totalExpected: 0,
+            lines: [],
+          });
+        }
+
+        const group = auditGroups.get(key)!;
+        group.totalExpected += signedDiff;
+        group.lines.push({ au, p, diff: signedDiff });
+      }
     }
 
-    if (signedDiff === 0) continue;
-
-    if (signedDiff < 0) {
-      throw new Error(
-        `Route Audit ${au._id} contains extra inventory. ` +
-        `Extra-inventory reconciliation must be configured separately.`
+    for (const group of auditGroups.values()) {
+      const matches = aggregatedProducts.filter(
+        (a: any) =>
+          ["audit", "au"].includes(a.sourceType) &&
+          String(a.productId) === group.productId &&
+          a.originalReason === group.originalReason &&
+          a.differenceType === "shortage" &&
+          a.inventoryLocation === group.inventoryLocation
       );
-    }
 
-    const productId = String(p.product);
-    const originalReason = String(p.reason ?? "");
+      if (matches.length !== 1) {
+        throw new Error(
+          `Expected one Audit aggregation for ` +
+          `${group.productId} in ${group.inventoryLocation}`
+        );
+      }
 
-    const key = [
-      inventoryLocation,
-      productId,
-      originalReason,
-      "shortage",
-    ].join("::");
+      const agg = matches[0];
+      const verified = Number(agg.verifiedQuantity);
 
-    if (!auditGroups.has(key)) {
-      auditGroups.set(key, {
-        inventoryLocation,
-        productId,
-        originalReason,
-        totalExpected: 0,
-        lines: [],
-      });
-    }
+      if (
+        !Number.isSafeInteger(verified) ||
+        verified < 0 ||
+        verified > group.totalExpected ||
+        Number(agg.totalPicked) !== group.totalExpected
+      ) {
+        throw new Error(
+          `Invalid Audit quantity for ${group.productId}`
+        );
+      }
 
-    const group = auditGroups.get(key)!;
-    group.totalExpected += signedDiff;
-    group.lines.push({ au, p, diff: signedDiff });
-  }
-}
-
-for (const group of auditGroups.values()) {
-  const matches = aggregatedProducts.filter(
-    (a: any) =>
-      ["audit", "au"].includes(a.sourceType) &&
-      String(a.productId) === group.productId &&
-      a.originalReason === group.originalReason &&
-      a.differenceType === "shortage" &&
-      a.inventoryLocation === group.inventoryLocation
-  );
-
-  if (matches.length !== 1) {
-    throw new Error(
-      `Expected one Audit aggregation for ` +
-      `${group.productId} in ${group.inventoryLocation}`
-    );
-  }
-
-  const agg = matches[0];
-  const verified = Number(agg.verifiedQuantity);
-
-  if (
-    !Number.isSafeInteger(verified) ||
-    verified < 0 ||
-    verified > group.totalExpected ||
-    Number(agg.totalPicked) !== group.totalExpected
-  ) {
-    throw new Error(
-      `Invalid Audit quantity for ${group.productId}`
-    );
-  }
-
-  const { InventoryModel } = getStrictWarehouse(
-    group.inventoryLocation
-  );
-
-  if (agg.newReason === "returned" && verified > 0) {
-    const inventoryFilter: any = {
-      product: group.productId,
-    };
-
-    if (group.inventoryLocation !== "phoenix") {
-      inventoryFilter.location =
-        group.inventoryLocation;
-    }
-
-    const result = await InventoryModel.updateOne(
-      inventoryFilter,
-      { $inc: { currentInventory: verified } },
-      { session }
-    );
-
-    if (result.matchedCount !== 1) {
-      throw new Error(
-        `Audit inventory not found for ${group.productId} ` +
-        `in ${group.inventoryLocation}`
+      const { InventoryModel } = getStrictWarehouse(
+        group.inventoryLocation
       );
+
+      if (agg.newReason === "returned" && verified > 0) {
+        const inventoryFilter: any = {
+          product: group.productId,
+        };
+
+        if (group.inventoryLocation !== "phoenix") {
+          inventoryFilter.location =
+            group.inventoryLocation;
+        }
+
+        const result = await InventoryModel.updateOne(
+          inventoryFilter,
+          { $inc: { currentInventory: verified } },
+          { session }
+        );
+
+        if (result.matchedCount !== 1) {
+          throw new Error(
+            `Audit inventory not found for ${group.productId} ` +
+            `in ${group.inventoryLocation}`
+          );
+        }
+      }
+
+      let remainingVerified = verified;
+
+      for (const { p, diff } of group.lines) {
+        const allocated = Math.min(
+          diff,
+          remainingVerified
+        );
+
+        p.newReason = agg.newReason;
+        p.verifiedQuantity = allocated;
+        remainingVerified -= allocated;
+      }
+
+      if (remainingVerified !== 0) {
+        throw new Error(
+          `Unallocated Audit quantity for ${group.productId}`
+        );
+      }
     }
-  }
 
-  let remainingVerified = verified;
+    for (const au of audits) {
+      au.status = "completed";
+      au.receivedBy = warehouseUser;
+      au.driverSignature = driverSignature;
+      au.warehouseSignature = warehouseSignature;
+      au.warehouseReceivedAt = new Date();
 
-  for (const { p, diff } of group.lines) {
-    const allocated = Math.min(
-      diff,
-      remainingVerified
-    );
-
-    p.newReason = agg.newReason;
-    p.verifiedQuantity = allocated;
-    remainingVerified -= allocated;
-  }
-
-  if (remainingVerified !== 0) {
-    throw new Error(
-      `Unallocated Audit quantity for ${group.productId}`
-    );
-  }
-}
-
-for (const au of audits) {
-  au.status = "completed";
-  au.receivedBy = warehouseUser;
-  au.driverSignature = driverSignature;
-  au.warehouseSignature = warehouseSignature;
-  au.warehouseReceivedAt = new Date();
-
-  await au.save({ session });
-}
+      await au.save({ session });
+    }
 
     await session.commitTransaction();
     return NextResponse.json({ success: true });

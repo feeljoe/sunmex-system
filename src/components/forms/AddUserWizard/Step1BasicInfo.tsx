@@ -1,6 +1,6 @@
 // Step1BasicInfo.tsx
 export function Step1BasicInfo({ form, setForm }: any) {
-    const userRole = ["admin", "vendor", "driver", "warehouse", "onRoute"];
+    const userRole = ["owner", "admin", "vendor", "driver", "warehouse", "onRoute"];
       
     function handleChange(e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>){
         const { name, value } = e.target;

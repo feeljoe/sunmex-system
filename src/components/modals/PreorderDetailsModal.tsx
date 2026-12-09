@@ -2,7 +2,7 @@
 
 import { calculateDynamicTotal } from "@/utils/calculatePreorderDynamicTotal";
 import { formatCurrency } from "@/utils/format";
-import { generatePreorderPDF } from "@/utils/generatePreorderPDF";
+import { usePreorderPDF } from "@/utils/usePreorderPDF";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -83,6 +83,11 @@ export default function PreorderDetailsModal({
   });
   let totalQty = 0;
   const router = useRouter();
+  const {
+    downloadPDF,
+    pdfLoading,
+    pdfError,
+  } = usePreorderPDF();
 
   const [isLocationHovered, setIsLocationHovered] = useState(false);
   const [hoverTimeout, setHoverTimeout] = useState<NodeJS.Timeout | null>(null);
@@ -103,11 +108,11 @@ export default function PreorderDetailsModal({
      RENDER
   ==============================*/
   return (
-    <div 
+    <div
       onClick={onClose}
       className="fixed inset-0 bg-black/50 z-50 flex justify-center items-center">
       <div
-        onClick={(e) => e.stopPropagation()} 
+        onClick={(e) => e.stopPropagation()}
         className={`bg-(--secondary) font-mono rounded-xl shadow-xl w-[95vw] ${userRole === "admin" ? "lg:max-w-6xl" : ""} max-h-[95vh] overflow-auto`}>
 
         {/* HEADER */}
@@ -303,6 +308,12 @@ export default function PreorderDetailsModal({
           {`${preorder.status === "cancelled" ? "Total" : preorder.status !== "delivered" ? "Subtotal:" : "Total:"} ${preorder.status === "cancelled" ? "N/A" : formatCurrency(calculateDynamicTotal(preorder))}`}
         </div>
 
+        {pdfError && (
+          <p className="text-center text-sm font-semibold text-red-600 p-2">
+            {pdfError}
+          </p>
+        )}
+
         {/* ACTIONS */}
         <div className="flex justify-between p-2">
           <button
@@ -312,10 +323,16 @@ export default function PreorderDetailsModal({
             Edit
           </button>
           <button
-            onClick={() => generatePreorderPDF(preorder)}
-            className="bg-blue-400 text-blue-800 font-bold p-2 w-20 rounded-xl cursor-pointer hover:text-white hover:bg-blue-800 transition-colors duration:500"
+            type="button"
+            disabled={pdfLoading}
+            onClick={() => downloadPDF(preorder._id)}
+            className="bg-blue-400 text-blue-800 font-bold p-2
+    min-w-20 rounded-xl cursor-pointer
+    hover:text-white hover:bg-blue-800
+    transition-colors
+    disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            PDF
+            {pdfLoading ? "Loading..." : "PDF"}
           </button>
 
           <button

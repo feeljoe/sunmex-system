@@ -2,11 +2,16 @@ import { NextResponse } from 'next/server';
 import { connectToDatabase } from '@/lib/db';
 import User from '@/models/User';
 import bcrypt from 'bcryptjs';
+import { getServerSession } from 'next-auth';
+import { authOptions } from '@/lib/auth';
 
 export async function DELETE(
     _req: Request,
     context: { params: Promise<{ id: string }> }
   ) {
+    const auth = await getServerSession(authOptions);
+    if (!auth?.user?.id) return NextResponse.json({error: "Unauthorized"}, {status: 401});
+    if (auth.user.role !== "admin") return NextResponse.json({error: "Forbidden"}, {status: 403});
     try {
       await connectToDatabase();
   
@@ -43,6 +48,9 @@ export async function DELETE(
     _req: Request,
     context: { params: Promise<{ id: string }> }
   ) {
+    const auth = await getServerSession(authOptions);
+    if (!auth?.user?.id) return NextResponse.json({error: "Unauthorized"}, {status: 401});
+    if (auth.user.role !== "admin") return NextResponse.json({error: "Forbidden"}, {status: 403});
     try {
       await connectToDatabase();
   
@@ -79,6 +87,9 @@ export async function DELETE(
     req: Request,
     context: { params: Promise<{id:string}> }
   ) {
+    const auth = await getServerSession(authOptions);
+    if (!auth?.user?.id) return NextResponse.json({error: "Unauthorized"}, {status: 401});
+    if (auth.user.role !== "admin") return NextResponse.json({error: "Forbidden"}, {status: 403});
     const VALID_LOCATIONS = [
       "phoenix",
       "yuma",

@@ -6,22 +6,32 @@ import mongoose from "mongoose";
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { getInventoryModel, getInventoryModelName, normalizeInventoryLocation } from "@/utils/inventoryResolver";
-
+import { validateQuantity } from "@/lib/inventory/validateQuantity";
+import "@/models/ForeignInventory";
+import "@/models/Product";
+import "@/models/Brand";
+import "@/models/Client";
+import "@/models/Route";
+import "@/models/User";
+import "@/models/PaymentTerm";
 // This calculates exactly how many items this specific order line is holding in each inventory bucket!
-const calculateState = (status: string, qty: number, picked: number, delivered: number) => {
-  const effectiveQty = Math.max(qty, picked); 
-  const preSaved = effectiveQty - picked;
-  
-  let onRoute = 0;
-  if (status === "ready") {
-      onRoute = picked;
-  } else if (status === "delivered") {
-      onRoute = Math.max(0, picked - delivered);
+const calculateState = (
+  status: string,
+  qty: number,
+  picked: number,
+  delivered: number
+) => {
+  if (status !== "pending" && status !== "assigned") {
+    throw new Error(
+      "Inventory quantity changes are only allowed before picking is completed"
+    );
   }
-  
-  const current = -effectiveQty;
-  
-  return { current, preSaved, onRoute };
+
+  return {
+    current: -qty,
+    preSaved: qty,
+    onRoute: 0,
+  };
 };
 
 export async function PATCH(
@@ -46,15 +56,55 @@ export async function PATCH(
       throw new Error("Preorder not found");
     }
 
+    if (preorder.paymentStatus === "paid") {
+      throw new Error(
+        "This preorder can no longer be edited through the regular editing process"
+      );
+    }
+
     const inventoryLocation = normalizeInventoryLocation(preorder.inventoryLocation);
     const InventoryModel = getInventoryModel(inventoryLocation);
     const inventoryModelName = getInventoryModelName(inventoryLocation);
 
     const getIdsString = (val: any) => {
-      if(!val) return;
-      if(typeof val === "object" && val._id) return val._id.toString();
+      if (!val) return;
+      if (typeof val === "object" && val._id) return val._id.toString();
       return val.toString();
     };
+
+    if (!Array.isArray(products) || products.length === 0) {
+      throw new Error("At least one product is required");
+    }
+    
+    const seenInventoryIds = new Set<string>();
+    
+    for (const product of products) {
+      const inventoryId = String(
+        product.productInventory?._id ??
+        product.productInventory ??
+        ""
+      );
+    
+      if (!mongoose.isValidObjectId(inventoryId)) {
+        throw new Error("Invalid inventory reference");
+      }
+    
+      if (seenInventoryIds.has(inventoryId)) {
+        throw new Error(
+          `Duplicate inventory item: ${inventoryId}`
+        );
+      }
+    
+      seenInventoryIds.add(inventoryId);
+    
+      product.quantity = validateQuantity(
+        product.quantity,
+        "Ordered quantity",
+        { allowZero: false }
+      );
+    
+      product.productInventory = inventoryId;
+    }
 
     // -----------------------------
     // OLD MAPS
@@ -62,7 +112,7 @@ export async function PATCH(
     const oldQtyMap = new Map<string, number>();
     const oldPickedMap = new Map<string, number>();
     const oldDeliveredMap = new Map<string, number>();
-    const oldReasonMap = new Map<string, string>(); 
+    const oldReasonMap = new Map<string, string>();
 
     preorder.products.forEach((p: any) => {
       const idStr = getIdsString(p.productInventory);
@@ -88,9 +138,9 @@ export async function PATCH(
 
       // Sanitize inputs based on status to prevent ghost math
       if (preorder.status === "pending" || preorder.status === "assigned") {
-         pk = 0; del = 0; rsn = null;
+        pk = 0; del = 0; rsn = null;
       } else if (preorder.status === "ready") {
-         del = 0; rsn = null;
+        del = 0; rsn = null;
       }
 
       newQtyMap.set(idStr, p.quantity);
@@ -110,10 +160,12 @@ export async function PATCH(
       const inventory = await InventoryModel.findById(inventoryId).populate("product").session(session);
       inventoryDocs.set(inventoryId, inventory);
 
-      if(!inventory){
+      if (!inventory) {
         failedItems.push({ inventoryId, message: "Inventory Not Found" });
         continue;
       }
+
+      
 
       const oldQty = oldQtyMap.get(inventoryId) || 0;
       const newQty = newQtyMap.get(inventoryId) || 0;
@@ -125,20 +177,20 @@ export async function PATCH(
 
       // RULE CHECKS
       if (preorder.status === "ready" || preorder.status === "delivered") {
-          if(newPicked > newQty){
-            failedItems.push({ inventoryId, name: inventory.product?.name, type: "picked", message: "Picked quantity exceeds ordered quantity" });
-          }
+        if (newPicked > newQty) {
+          failedItems.push({ inventoryId, name: inventory.product?.name, type: "picked", message: "Picked quantity exceeds ordered quantity" });
+        }
       }
 
       if (preorder.status === "delivered") {
-          if(newDelivered > newPicked) {
-            failedItems.push({ inventoryId, name: inventory.product?.name, type: "delivered", message: "Delivered exceeds picked quantity" });
-          }
-          if (newPicked > newDelivered && !newReason) {
-            failedItems.push({ inventoryId, name: inventory.product?.name, type: "reason", message: "A deviation reason is required because Picked exceeds Delivered." });
-          }
+        if (newDelivered > newPicked) {
+          failedItems.push({ inventoryId, name: inventory.product?.name, type: "delivered", message: "Delivered exceeds picked quantity" });
+        }
+        if (newPicked > newDelivered && !newReason) {
+          failedItems.push({ inventoryId, name: inventory.product?.name, type: "reason", message: "A deviation reason is required because Picked exceeds Delivered." });
+        }
       }
-      
+
       // Calculate exactly how much this item's footprint changes in the database
       const oldState = calculateState(preorder.status, oldQty, oldPicked, oldDelivered);
       const newState = calculateState(preorder.status, newQty, newPicked, newDelivered);
@@ -159,14 +211,14 @@ export async function PATCH(
       }
     }
 
-    if(failedItems.length > 0){
+    if (failedItems.length > 0) {
       throw { type: "INVENTORY_ERROR", message: "Some changes could not be applied", details: failedItems };
     }
 
     // -----------------------------
     // APPLY CHANGES
     // -----------------------------
-    for(const inventoryId of allIds){
+    for (const inventoryId of allIds) {
       const inventory = inventoryDocs.get(inventoryId);
 
       const oldQty = oldQtyMap.get(inventoryId) || 0;
@@ -184,7 +236,7 @@ export async function PATCH(
       inventory.preSavedInventory += (newState.preSaved - oldState.preSaved);
       inventory.onRouteInventory += (newState.onRoute - oldState.onRoute);
 
-      await inventory.save({session});
+      await inventory.save({ session });
     }
 
     // -----------------------------
@@ -201,14 +253,14 @@ export async function PATCH(
 
       // Sanitize the save payload as well
       if (preorder.status === "pending" || preorder.status === "assigned") {
-         pk = 0; del = 0; rsn = null;
+        pk = 0; del = 0; rsn = null;
       } else if (preorder.status === "ready") {
-         del = 0; rsn = null;
+        del = 0; rsn = null;
       }
 
       return {
         productInventory: p.productInventory,
-        inventoryModel : inventoryModelName,
+        inventoryModel: inventoryModelName,
         quantity: p.quantity,
         pickedQuantity: pk,
         deliveredQuantity: del,
@@ -218,27 +270,27 @@ export async function PATCH(
     });
 
     preorder.subtotal = products.reduce((sum: number, p: any) => sum + p.quantity * (p.effectiveUnitPrice ?? p.unitPrice ?? p.actualCost ?? 0), 0);
-    
+
     // Only calculate delivered total if it's actually delivered
     if (preorder.status === "delivered") {
-        preorder.total = preorder.products.reduce((sum: number, p: any) => sum + p.deliveredQuantity * p.actualCost, 0);
+      preorder.total = preorder.products.reduce((sum: number, p: any) => sum + p.deliveredQuantity * p.actualCost, 0);
     } else {
-        preorder.total = 0;
+      preorder.total = 0;
     }
-    
+
     preorder.updatedBy = sessionUser?.user.id;
     preorder.updatedAt = new Date();
 
-    await preorder.save({session});
+    await preorder.save({ session });
     await session.commitTransaction();
-    return NextResponse.json({success: true});
+    return NextResponse.json({ success: true });
 
   } catch (err: any) {
     await session.abortTransaction();
     console.error("PATCH Preorder error: ", err);
 
-    if(err.type === "INVENTORY_ERROR") {
-      return NextResponse.json({ error: err.message, details: err.details }, {status: 400});
+    if (err.type === "INVENTORY_ERROR") {
+      return NextResponse.json({ error: err.message, details: err.details }, { status: 400 });
     }
     return NextResponse.json({ error: err.message || "Unexpected Error" }, { status: 400 });
   } finally {
@@ -248,31 +300,93 @@ export async function PATCH(
 
 export async function GET(
   req: Request,
-  context: { params: Promise<{ id: string }>}
+  context: { params: Promise<{ id: string }> }
 ) {
-  try{
+  try {
+    const session = await getServerSession(authOptions);
+
+    if (!session?.user?.id) {
+      return NextResponse.json(
+        { error: "Unauthorized" },
+        { status: 401 }
+      );
+    }
+
+    if (session.user.role === "owner") {
+      return NextResponse.json(
+        { error: "Forbidden" },
+        { status: 403 }
+      );
+    }
+
     await connectToDatabase();
+
     const { id } = await context.params;
 
-    const preorder = await PreOrder.findById(id)
-    .populate({
-      path: "products.productInventory",
+    if (!mongoose.isValidObjectId(id)) {
+      return NextResponse.json(
+        { error: "Invalid preorder ID" },
+        { status: 400 }
+      );
+    }
+
+    const query: Record<string, any> = {
+      _id: id,
+    };
+
+    // Vendors may only retrieve their own preorders.
+    if (session.user.role === "vendor") {
+      query.createdBy = session.user.id;
+    }
+
+    const preorder = await PreOrder.findOne(query)
+      .populate({
+        path: "products.productInventory",
         populate: {
           path: "product",
           populate: {
             path: "brand",
           },
         },
-    })
-    .populate("client")
-    .populate("routeAssigned");
+      })
+      .populate({
+        path: "client",
+        populate: {
+          path: "paymentTerm",
+        },
+      })
+      .populate({
+        path: "routeAssigned",
+        populate: {
+          path: "user",
+          select: "firstName lastName location",
+        },
+      })
+      .populate("createdBy", "firstName lastName")
+      .populate("assembledBy", "firstName lastName")
+      .populate("deliveredBy", "firstName lastName")
+      .populate("cancelledBy", "firstName lastName")
+      .lean();
 
-    if(!preorder) {
-      return NextResponse.json({ error: "Preorder Not Found"}, {status: 404});
+    if (!preorder) {
+      return NextResponse.json(
+        { error: "Preorder not found" },
+        { status: 404 }
+      );
     }
-    return NextResponse.json(preorder);
-  } catch(err){
-    console.error(err);
-    return NextResponse.json({ error: "Server error"}, {status: 500});
+
+    return NextResponse.json(preorder, {
+      headers: {
+        "Cache-Control": "private, no-store",
+      },
+    });
+
+  } catch (err) {
+    console.error("GET PREORDER ERROR:", err);
+
+    return NextResponse.json(
+      { error: "Server error" },
+      { status: 500 }
+    );
   }
 }

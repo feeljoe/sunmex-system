@@ -4,7 +4,7 @@ import mongoose, { Schema, Document, models } from "mongoose";
 export interface IUser extends Document {
   firstName: string;
   lastName: string;
-  userRole: "admin" | "vendor" | "driver" | "warehouse" | "onRoute";
+  userRole: "admin" | "vendor" | "driver" | "warehouse" | "onRoute" | "owner";
   username: string;
   email: string;
   phoneNumber: string;
@@ -17,7 +17,7 @@ const UserSchema = new Schema<IUser>({
   firstName: { type: String, required: true },
   lastName: { type: String, required: true },
   userRole: { type: String, 
-    enum: ["admin", "vendor", "driver", "warehouse", "onRoute"],
+    enum: ["admin", "vendor", "driver", "warehouse", "onRoute", "owner"],
     required: true
   },
   username: { type: String, required: true, unique: true },

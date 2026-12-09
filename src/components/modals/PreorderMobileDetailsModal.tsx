@@ -3,7 +3,7 @@ import { useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { formatCurrency } from "@/utils/format";
 import { calculateDynamicTotal } from "@/utils/calculatePreorderDynamicTotal";
-import { generatePreorderPDF } from "@/utils/generatePreorderPDF";
+import { usePreorderPDF } from "@/utils/usePreorderPDF";
 import { Icon } from "../ui/Icons";
 
 type Props = {
@@ -45,6 +45,11 @@ export default function PreorderMobileDetailsModal({
     preorder, userRole, onClose,
 }: Props) {
     const router = useRouter();
+    const {
+        downloadPDF,
+        pdfLoading,
+        pdfError,
+    } = usePreorderPDF();
     const isAdmin = userRole === "admin";
     useEffect(() => {
         const previousOverflow = document.body.style.overflow;
@@ -139,7 +144,7 @@ export default function PreorderMobileDetailsModal({
                                 <span className={`rounded-lg px-2 py-1 text-xs font-bold uppercase ${preorder.paymentStatus === "paid" ? "bg-green-100 text-green-800" : "bg-orange-100 text-orange-800"}`}>
                                     Payment: {preorder.paymentStatus ?? "pending"}
                                 </span>
-                            ): (
+                            ) : (
                                 <></>
                             )}
                             {isAdmin && (
@@ -173,7 +178,7 @@ export default function PreorderMobileDetailsModal({
                                     rel="noopener noreferrer"
                                     className="flex min-h-10 items-center justify-center gap-1 rounded-lg bg-green-100 px-2 mt-2 font-bold text-green-800 transition-colors hover:bg-green-200"
                                 >
-                                    <Icon name="location"/>
+                                    <Icon name="location" />
                                     <span className="hidden min-[400px]:inline">
                                         Location
                                     </span>
@@ -332,6 +337,11 @@ export default function PreorderMobileDetailsModal({
                         </div>
                     </section>
                 </div>
+                {pdfError && (
+                    <p className="shrink-0 text-center text-sm font-semibold text-red-600 p-2">
+                        {pdfError}
+                    </p>
+                )}
                 <footer className="flex shrink-0 justify-between items-center bg-(--quarteary) sm:bg-white p-2 pb-[max(6px,env(safe-area-inset-bottom))]">
                     <button
                         type="button"
@@ -346,13 +356,14 @@ export default function PreorderMobileDetailsModal({
                     </button>
                     <button
                         type="button"
-                        onClick={() => generatePreorderPDF(preorder)}
-                        className="flex gap-2 items-center min-h-11 rounded-2xl p-2 bg-blue-400 font-bold text-blue-800 hover:bg-blue-800 hover:text-white cursor-pointer transition-colors"
+                        disabled={pdfLoading}
+                        onClick={() => downloadPDF(preorder._id)}
+                        className="flex gap-2 items-center min-h-11 rounded-2xl p-2 bg-blue-400 font-bold text-blue-800 hover:bg-blue-800 hover:text-white cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="size-8">
                             <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" />
                         </svg>
-                        <span>PDF</span>
+                        <span>{pdfLoading ? "Loading..." : "PDF"}</span>
                     </button>
                 </footer>
             </section>

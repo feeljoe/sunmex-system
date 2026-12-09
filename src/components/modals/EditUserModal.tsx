@@ -94,6 +94,7 @@ export function EditUserModal({ user, onClose, onSaved }: any) {
                 value={form.userRole}
                 onChange={e => updateField("userRole", e.target.value)}
             >
+                <option value="owner">Owner</option>
                 <option value="admin">Admin</option>
                 <option value="vendor">Vendor</option>
                 <option value="driver">Driver</option>
