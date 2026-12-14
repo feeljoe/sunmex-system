@@ -38,7 +38,7 @@ export default function CreditMemoDetailsModal({
 }: {
   creditMemo: any;
   onClose: () => void;
-  onEdit?: (preorder: any) => void;
+  onEdit?: (creditMemo: any) => void;
   userRole?: string;
 }) {
   const statusColorsCreditMemo: Record<string, string> = {

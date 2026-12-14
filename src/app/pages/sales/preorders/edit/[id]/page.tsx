@@ -1,7 +1,8 @@
 import PreorderWizard from "@/components/forms/AddPreorderWizard/PreorderWizard";
 import { authOptions } from "@/lib/auth";
 import { getServerSession } from "next-auth";
-import { headers } from "next/headers";
+import { cookies } from "next/headers";
+import { redirect, notFound } from "next/navigation";
 
 export default async function EditPreorderPage({
     params,
@@ -10,28 +11,50 @@ export default async function EditPreorderPage({
 }) {
     const { id } = await params;
     const session = await getServerSession(authOptions);
-    const requestHeaders = await headers();
-
+    if (!session?.user?.id) {
+        redirect("/auth/login");
+    }
+    const cookieStore = await cookies();
     const res = await fetch(
         `${process.env.NEXT_AUTH_URL}/api/preOrders/${id}`,
         {
             cache: "no-store",
+            redirect: "manual",
             headers: {
-                cookie: requestHeaders.get("cookie") ?? "",
+                Cookie: cookieStore.toString(),
             },
         }
     );
 
+    if (res.status === 404) {
+        notFound();
+    }
     if (!res.ok) {
-        const error = await res.json().catch(() => ({}));
+        const errorBody = await res.text();
+
+        console.error("EDIT PREORDER FETCH ERROR:", {
+            status: res.status,
+            body: errorBody,
+        });
 
         return (
-            <div className="p-5 text-center text-red-600 font-bold">
-                {error.error || "Unable to load preorder"}
+            <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6">
+                <h2 className="text-xl font-bold text-red-600">
+                    Unable to load Preorder
+                </h2>
+
+                <p className="text-gray-500">
+                    {res.status === 401
+                        ? "The request could not be authenticated."
+                        : res.status === 403
+                            ? "You do not have permission to access this Preorder."
+                            : "An error occurred while retrieving the Preorder."}
+                </p>
             </div>
         );
     }
 
+    // Read the response body only once.
     const preorder = await res.json();
 
     return (

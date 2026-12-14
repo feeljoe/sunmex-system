@@ -253,11 +253,33 @@ export default function PreorderWizard({
   // SUBMIT
 
   const executeSubmit = async () => {
+    let confirmInventoryCorrection = false;
+  
+    const isAdvancedEdit =
+      isEdit &&
+      ["ready", "delivered"].includes(
+        existingPreorder?.status
+      );
+  
+    if (isAdvancedEdit && userRole === "admin") {
+      confirmInventoryCorrection = window.confirm(
+        "This preorder has already been picked or delivered.\n\n" +
+        "Changes to product quantities may affect inventory " +
+        "balances, lot allocations and COGS.\n\n" +
+        "Are you sure you want to continue?"
+      );
+  
+      if (!confirmInventoryCorrection) return;
+    }
+  
     setSubmitStatus("loading");
-
+  
     const body = {
       client: selectedClient?._id,
       location: userLocation,
+  
+      confirmInventoryCorrection,
+  
       products: pricedProducts
         .filter(p => p.quantity > 0)
         .map(p => ({
@@ -270,6 +292,7 @@ export default function PreorderWizard({
             deviationReason: p.deviationReason || null,
           }),
         })),
+  
       type: preorderType,
       noChargeReason: preorderReason,
       total: preorderType === "noCharge" ? 0 : total,

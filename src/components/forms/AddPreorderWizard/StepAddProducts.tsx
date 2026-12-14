@@ -566,14 +566,14 @@ export default function StepAddProducts({
                           {userRole === "admin" && showPicked && (
                             <div className="flex flex-col items-center justify-center">
                               <b>PICKED</b>
-                              <input type="number" min={0} max={Math.round(p.maxQty)} value={p.pickedQuantity ?? ""} onChange={(e) => setProducts(prev => prev.map(prod => prod.inventoryId === p.inventoryId ? { ...prod, pickedQuantity: Math.min(Math.max(0, Math.round(Number(e.target.value) || 0)), prod.quantity) } : prod))} className="bg-green-200 font-bold outline-none text-center p-2 shadow-xl rounded-xl" />
+                              <input type="number" min={0} max={Number(p.quantity ?? 0)} value={p.pickedQuantity ?? ""} onChange={(e) => setProducts(prev => prev.map(prod => prod.inventoryId === p.inventoryId ? { ...prod, pickedQuantity: Math.min(Math.max(0, Math.round(Number(e.target.value) || 0)), prod.quantity) } : prod))} className="bg-green-200 font-bold outline-none text-center p-2 shadow-xl rounded-xl" />
                             </div>
                           )}
                           {userRole === "admin" && showDelivered && (
                             <>
                               <div className="flex flex-col items-center justify-center">
                                 <b>DELIVERED</b>
-                                <input type="number" min={0} max={Math.round(p.maxQty)} value={p.deliveredQuantity ?? ""} onChange={(e) => setProducts(prev => prev.map(prod => prod.inventoryId === p.inventoryId ? { ...prod, deliveredQuantity: Math.min(Math.max(0, Math.round(Number(e.target.value) || 0)), prod.quantity) } : prod))} className="bg-green-200 font-bold outline-none text-center p-2 shadow-xl rounded-xl" />
+                                <input type="number" min={0} max={Number(p.pickedQuantity ?? 0)} value={p.deliveredQuantity ?? ""} onChange={(e) => setProducts(prev => prev.map(prod => prod.inventoryId === p.inventoryId ? { ...prod, deliveredQuantity: Math.min(Math.max(0, Math.round(Number(e.target.value) || 0)), Number(prod.pickedQuantity ?? 0)) } : prod))} className="bg-green-200 font-bold outline-none text-center p-2 shadow-xl rounded-xl" />
                               </div>
                               {p.pickedQuantity > p.deliveredQuantity && (
                                 <div className="flex flex-col items-center justify-center">
