@@ -88,7 +88,7 @@ export async function PATCH(req: Request) {
     if (!Array.isArray(aggregatedProducts)) {
       throw new Error("Invalid aggregated products");
     }
-    
+
     if (
       warehouseLocation !== "phoenix" &&
       loadRequestIds.length > 0
@@ -97,7 +97,7 @@ export async function PATCH(req: Request) {
         "Load Request returns can only be reconciled in Phoenix"
       );
     }
-    
+
     for (const agg of aggregatedProducts) {
       if (agg.inventoryLocation !== warehouseLocation) {
         throw new WarehouseScopeError(
@@ -310,7 +310,7 @@ export async function PATCH(req: Request) {
       _id: { $in: poIds },
       inventoryLocation: warehouseLocation,
     }).session(session);
-    
+
     if (preorders.length !== poIds.length) {
       throw new WarehouseScopeError(
         "One or more Preorders were not found " +
@@ -558,7 +558,7 @@ export async function PATCH(req: Request) {
           delivered,
           unassembled: approved - assembled,
           undelivered,
-          tracked: Number(lr.lotTrackingVersion ?? 0) === 1,
+          tracked: [1, 2].includes(Number(lr.lotTrackingVersion ?? 0)),
           reason: String(line.differenceReason ?? ""),
           restored: 0,
           newReason: "",
@@ -721,15 +721,27 @@ export async function PATCH(req: Request) {
 
       if (tracked) {
         // For new load requests, verify and reconcile lots.
-        const outstanding = getOutstandingLoadRequestLots(line);
+        const trackingVersion = Number(
+          lr.lotTrackingVersion ?? 0
+        );
 
+        const outstanding =
+          getOutstandingLoadRequestLots(
+            line,
+            trackingVersion
+          );
         const totalOutstanding = outstanding.reduce(
           (sum, lot) => sum + lot.reservedRemaining,
           0
         );
 
+        const expectedOutstanding =
+          trackingVersion === 1
+            ? unassembled + undelivered
+            : undelivered;
+
         if (
-          totalOutstanding !== unassembled + undelivered
+          totalOutstanding !== expectedOutstanding
         ) {
           throw new Error(
             `Outstanding lot totals do not match ${lr.LRNumber}`
@@ -875,7 +887,7 @@ export async function PATCH(req: Request) {
       _id: { $in: auditIds },
       inventoryLocation: warehouseLocation,
     }).session(session);
-    
+
     if (audits.length !== auditIds.length) {
       throw new WarehouseScopeError(
         "One or more Route Audits were not found " +
@@ -1041,9 +1053,9 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ success: true });
   } catch (error: any) {
     await session.abortTransaction();
-  
+
     console.error("Warehouse bulk receive error:", error);
-  
+
     return NextResponse.json(
       {
         error: error.message,

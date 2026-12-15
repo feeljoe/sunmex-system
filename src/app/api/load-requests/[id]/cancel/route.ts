@@ -88,10 +88,10 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   await connectToDatabase();
-  
+
   const mongoSession = await mongoose.startSession();
   try {
-    
+
     const user = await getUser();
 
     if (!["admin", "warehouse"].includes(user.role)) {
@@ -204,11 +204,36 @@ export async function PATCH(
             );
           }
 
-          releaseLoadRequestLots(
-            inventory,
-            item.reservedLotAllocations ?? [],
-            approved
+          const trackingVersion = Number(
+            loadRequest.lotTrackingVersion ?? 0
           );
+
+          if (![0, 1, 2].includes(trackingVersion)) {
+            throw new Error("Unsupported lot tracking version");
+          }
+
+          const allocations =
+            item.reservedLotAllocations ?? [];
+
+          if (trackingVersion === 1) {
+            releaseLoadRequestLots(
+              inventory,
+              allocations,
+              approved
+            );
+
+          } else if (trackingVersion === 2) {
+            releaseLoadRequestLots(
+              inventory,
+              allocations,
+              assembled
+            );
+
+          } else if (allocations.length > 0) {
+            throw new Error(
+              "Legacy request has unexpected lot reservations"
+            );
+          }
 
           inventory.preSavedInventory =
             Number(inventory.preSavedInventory ?? 0) -

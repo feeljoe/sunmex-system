@@ -10,9 +10,6 @@ import LoadRequest from "@/models/LoadRequest";
 import ProductInventory from "@/models/ProductInventory";
 import User from "@/models/User";
 
-import { reserveLoadRequestLots } from
-  "@/lib/inventory/reserveLoadRequestLots";
-
 export async function PATCH(
   req: Request,
   context: { params: Promise<{ id: string }> }
@@ -184,12 +181,6 @@ export async function PATCH(
           );
         }
 
-        // Reserve specific lots.
-        const allocations = reserveLoadRequestLots(
-          inventory,
-          approvedQuantity
-        );
-
         // Reserve aggregate inventory as well.
         inventory.currentInventory =
           Number(inventory.currentInventory ?? 0) -
@@ -199,7 +190,9 @@ export async function PATCH(
           Number(inventory.preSavedInventory ?? 0) +
           approvedQuantity;
 
-        line.reservedLotAllocations = allocations;
+        line.reservedLotAllocations = [];
+        line.assembledLotAllocations = [];
+        line.lotAllocations = [];
 
         await inventory.save({ session });
       }
@@ -210,14 +203,14 @@ export async function PATCH(
 
       loadRequest.reviewedBy = auth?.user?.id;
       loadRequest.reviewedAt = new Date();
-      loadRequest.lotTrackingVersion = hasApprovedProducts ? 1: 0;
+      loadRequest.lotTrackingVersion = hasApprovedProducts ? 2: 0;
 
       await loadRequest.save({ session });
 
       result = {
         success: true,
         message: hasApprovedProducts
-          ? "Load request approved and lots reserved"
+          ? "Load request approved and inventory reserved"
           : "Load request rejected",
         loadRequest,
       };

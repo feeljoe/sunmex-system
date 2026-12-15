@@ -15,21 +15,21 @@ import Route from "@/models/Route";
 async function getUser(req: Request) {
   // 1. Try to read the Bearer token sent by the React Native app
   const authHeader = req.headers.get("authorization");
-  
+
   if (authHeader && authHeader.startsWith("Bearer ")) {
     const token = authHeader.split(" ")[1];
     try {
       // Decode the JWT. (Make sure this secret matches the one used in your login route)
       const decoded = jwt.verify(
-        token, 
+        token,
         process.env.JWT_SECRET || process.env.NEXTAUTH_SECRET as string
       ) as any;
 
       if (decoded && ["admin", "driver", "vendor"].includes(decoded.role)) {
         // Map _id to id if your JWT uses MongoDB's _id
         return {
-           ...decoded,
-           id: decoded.id || decoded._id 
+          ...decoded,
+          id: decoded.id || decoded._id
         };
       }
     } catch (error) {
@@ -41,7 +41,7 @@ async function getUser(req: Request) {
   // 2. Fallback: If no valid header, try NextAuth cookies (for web dashboard)
   const session = await getServerSession(authOptions);
   const user = session?.user;
-  
+
   if (!user || !["admin", "driver", "vendor"].includes(user.role)) {
     throw new Error("Unauthorized");
   }
@@ -97,7 +97,7 @@ export async function PATCH(
     );
   }
 
-  const supplied = new Map<string, { quantity: number; differenceReason: string | null;}>();
+  const supplied = new Map<string, { quantity: number; differenceReason: string | null; }>();
 
   for (const item of body.products) {
     const productId = String(item.productId ?? "");
@@ -150,11 +150,17 @@ export async function PATCH(
       const isForeign =
         loadRequest.requestType === "foreign";
 
-      const trackingVersion = Number(loadRequest.lotTrackingVersion ?? 0);
-      if (![0, 1].includes(trackingVersion)) {
-        throw new Error(`Unsupported lot tracking version: ${trackingVersion}`);
+      const trackingVersion = Number(
+        loadRequest.lotTrackingVersion ?? 0
+      );
+
+      if (![0, 1, 2].includes(trackingVersion)) {
+        throw new Error(
+          `Unsupported lot tracking version: ${trackingVersion}`
+        );
       }
-      const isLotTracked = trackingVersion === 1;
+
+      const isLotTracked = trackingVersion !== 0;
 
       const destinationLocation =
         loadRequest.destinationLocation;
@@ -194,13 +200,13 @@ export async function PATCH(
         const productId = String(
           line.product?._id ?? line.product
         );
-      
+
         expectedIds.add(productId);
-      
+
         const assembledQty = Number(
           line.assembledQuantity ?? 0
         );
-      
+
         // Validate the assembled quantity first
         if (
           !Number.isSafeInteger(assembledQty) ||
@@ -210,9 +216,9 @@ export async function PATCH(
             `Invalid assembled quantity for ${productId}`
           );
         }
-      
+
         const submitted = supplied.get(productId);
-      
+
         // Mobile only sends products with assembledQuantity > 0.
         // Allow products with 0 assembled units to be omitted.
         if (!submitted && assembledQty > 0) {
@@ -220,18 +226,23 @@ export async function PATCH(
             `Missing delivered count for ${productId}`
           );
         }
-      
+
         // If nothing was assembled, an omitted product
         // is automatically considered delivered with 0 units.
         const deliveredQty = submitted?.quantity ?? 0;
-      
+
         // Preserve existing validation
         if (deliveredQty > assembledQty) {
           throw new Error(
             `Delivered quantity exceeds assembled quantity for ${productId}`
           );
         }
-        
+
+        const expectedReservedQty =
+          trackingVersion === 1
+            ? Number(line.approvedQuantity ?? 0)
+            : assembledQty;
+
         if (
           assembledQty > 0 &&
           deliveredQty < assembledQty &&
@@ -241,7 +252,7 @@ export async function PATCH(
             `Difference reason required for ${productId}`
           );
         }
-      
+
         // Preserve difference reason when explicitly provided
         line.deliveredQuantity = deliveredQty;
         line.differenceReason =
@@ -265,7 +276,7 @@ export async function PATCH(
           );
 
           if (
-            reservedQty !== Number(line.approvedQuantity ?? 0) ||
+            reservedQty !== expectedReservedQty ||
             assembledLotQty !== assembledQty
           ) {
             throw new Error(
@@ -322,7 +333,7 @@ export async function PATCH(
           );
 
           if (
-            approvedLotQty !== Number(line.approvedQuantity ?? 0) ||
+            approvedLotQty !== expectedReservedQty ||
             assembledLotQty !== assembledQty
           ) {
             throw new Error(

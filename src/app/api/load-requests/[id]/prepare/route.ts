@@ -9,7 +9,7 @@ import { connectToDatabase } from "@/lib/db";
 import LoadRequest from "@/models/LoadRequest";
 import ProductInventory from "@/models/ProductInventory";
 import User from "@/models/User";
-
+import { allocateLoadRequestLotsForAssembly } from "@/lib/inventory/allocateLoadRequestLotsForAssembly";
 import { assembleLoadRequestLots } from
   "@/lib/inventory/assembleLoadRequestLots";
 
@@ -134,14 +134,17 @@ export async function PATCH(
         );
       }
 
-      // Version 1 requires explicit lot tracking.
-      // Older requests must follow a controlled
-      // legacy path instead of inventing lot IDs.
-      const trackingVersion = Number(loadRequest.lotTrackingVersion ?? 0);
-      if (![0, 1].includes(trackingVersion)) {
-        throw new Error("Unsuported lot tracking version");
+      const trackingVersion = Number(
+        loadRequest.lotTrackingVersion ?? 0
+      );
+
+      if (![0, 1, 2].includes(trackingVersion)) {
+        throw new Error(
+          `Unsupported lot tracking version: ${trackingVersion}`
+        );
       }
-      const isLotTracked = trackingVersion === 1;
+
+      const isLotTracked = trackingVersion !== 0;
 
       // ========================================
       // 5. VALIDATE SUBMITTED PRODUCTS
@@ -235,7 +238,7 @@ export async function PATCH(
         const reservedAllocations =
           line.reservedLotAllocations ?? [];
 
-        if (isLotTracked) {
+        if (trackingVersion === 1) {
           const reservedLotIds = new Set<string>();
           let totalReserved = 0;
 
@@ -273,8 +276,8 @@ export async function PATCH(
           // lot reservations. Do not invent historical lots.
           if (reservedAllocations.length > 0) {
             throw new Error(
-              `Legacy load request has unexpected lot ` +
-              `reservations for ${productId}`
+              `Unexpected approval-stage lot reservations ` +
+              `for ${productId}`
             );
           }
         }
@@ -330,12 +333,29 @@ export async function PATCH(
         // ALLOCATE PHYSICALLY ASSEMBLED LOTS
         // --------------------------------------
 
-        const assembledAllocations = isLotTracked ?
-          assembleLoadRequestLots(
+        let assembledAllocations: any[] = [];
+
+        if (trackingVersion === 1) {
+          // Preserve the original behavior for existing requests.
+
+          assembledAllocations = assembleLoadRequestLots(
             inventory,
             reservedAllocations,
             assembledQty
-          ) : [];
+          );
+
+        } else if (trackingVersion === 2) {
+          // New requests select available lots at assembly.
+
+          assembledAllocations =
+            allocateLoadRequestLotsForAssembly(
+              inventory,
+              assembledQty
+            );
+
+          // Only assembled units now have lot reservations.
+          line.reservedLotAllocations = assembledAllocations;
+        }
 
         // Validate the helper result too.
         const assembledLotTotal =

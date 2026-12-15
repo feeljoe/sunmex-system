@@ -9,7 +9,6 @@ import LoadRequest from "@/models/LoadRequest";
 import Product from "@/models/Product";
 import ProductInventory from "@/models/ProductInventory";
 import CounterLoadRequest from "@/models/CounterLoadRequest";
-import { reserveLoadRequestLots } from "@/lib/inventory/reserveLoadRequestLots";
 
 const LOCATIONS = [
   "yuma",
@@ -147,11 +146,6 @@ export async function POST(req: Request) {
             );
           }
 
-          const allocations = reserveLoadRequestLots(
-            inventory,
-            quantity
-          );
-
           inventory.currentInventory =
             Number(inventory.currentInventory ?? 0) - quantity;
 
@@ -166,7 +160,8 @@ export async function POST(req: Request) {
             approvedQuantity: quantity,
             assembledQuantity: 0,
             deliveredQuantity: 0,
-            reservedLotAllocations: allocations,
+            reservedLotAllocations: [],
+            assembledLotAllocations: [],
             lotAllocations: [],
           });
 
@@ -237,7 +232,7 @@ export async function POST(req: Request) {
                  */
                 status:
                   "approved",
-                lotTrackingVersion: 1,
+                lotTrackingVersion: 2,
               },
             ],
             {
