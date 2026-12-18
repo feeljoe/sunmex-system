@@ -9,6 +9,7 @@ import { useList } from "@/utils/useList";
 import { applyPricingLists } from "@/utils/applyPricingLists";
 import ReturnReasonModal from "@/components/modals/ReturnReasonModal";
 import { useRouter } from "next/navigation";
+import { useSidebar } from "@/app/components/SideBarContext";
 
 type CreditMemoWizardProps = {
   userRole: any;
@@ -24,6 +25,7 @@ export default function CreditMemoWizard({
 
   const isEdit = mode === "edit";
   const router = useRouter();
+  const { sidebarOpen } = useSidebar();
 
   const [submitStatus, setSubmitStatus] =
     useState<"loading" | "error" | "success" | null>(null);
@@ -173,17 +175,14 @@ export default function CreditMemoWizard({
         ? "Credit memo updated"
         : "Credit memo submitted"
     );
-
-    setTimeout(() => {
+  };
+  useEffect(() => {
+    if (submitStatus !== "success") return;
+    const timeout = setTimeout(() => {
       router.replace("/pages/sales/creditmemo");
     }, 1000);
-  };
-
-  async function handleSubmit() {
-    setSelectedClient(null);
-    setProducts([]);
-    setMessage("");
-  }
+    return () => clearTimeout(timeout);
+  }, [submitStatus, router]);
 
   const next = () => {
     if (step === 2) {
@@ -202,8 +201,8 @@ export default function CreditMemoWizard({
   }
 
   return (
-    <div className={`flex flex-col w-[88vw] ${userRole === "admin" ? "h-[88vh]" : "h-[72vh]"} gap-4`}>
-      <div className="bg-(--secondary) px-2 py-3 rounded-lg shadow-xl h-full w-full overflow-auto">
+    <div className={`p-1 flex h-[calc(100dvh-60px)] w-[calc(100dvw-8px)] min-h-0 min-w-0 flex-col transition-all duration-300 ${sidebarOpen ? "lg:w-[calc(100dvw-264px)]" : "lg:w-[calc(100dvw-72px)]"}`}>
+      <div className="bg-(--secondary) px-2 py-3 rounded-3xl shadow-xl h-full w-full overflow-auto">
 
         {step === 1 && (
           <StepSelectClient
@@ -249,9 +248,14 @@ export default function CreditMemoWizard({
             status={submitStatus}
             message={message}
             onClose={() => {
+              if (submitStatus === "loading") return;
+
+              if (submitStatus === "success") {
+                router.replace("/pages/sales/creditmemo");
+                return;
+              }
+
               setSubmitStatus(null);
-              handleSubmit();
-              setStep(1);
             }}
             collection="Credit Memo"
           />
@@ -287,7 +291,9 @@ export default function CreditMemoWizard({
             </button>
           ) : (
             <button
+              type="button"
               onClick={submitCreditMemo}
+              disabled={submitStatus === "loading" || submitStatus === "success"}
               className="px-5 py-3 bg-green-600 text-white rounded-xl cursor-pointer"
             >
               {isEdit ? "Update" : "Submit"}

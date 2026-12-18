@@ -1,5 +1,5 @@
 // /models/User.ts
-import mongoose, { Schema, Document, models } from "mongoose";
+import mongoose, { Schema, Document, Types } from "mongoose";
 
 export interface IUser extends Document {
   firstName: string;
@@ -11,6 +11,7 @@ export interface IUser extends Document {
   password: string;
   salary: Number;
   location: String;
+  avatar?: Types.ObjectId | null;
 }
 
 const UserSchema = new Schema<IUser>({
@@ -28,7 +29,12 @@ const UserSchema = new Schema<IUser>({
   location: {type: String, 
     enum: ["phoenix", "yuma", "tucson", "elPaso", "lasVegas"], 
     default: "phoenix"
-  }
+  },
+   avatar: {
+    type: Schema.Types.ObjectId,
+    ref: "Avatar",
+    default: null,
+   },
 }, 
 { timestamps: true }
 );

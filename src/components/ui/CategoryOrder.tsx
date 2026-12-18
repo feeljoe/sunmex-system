@@ -99,6 +99,7 @@ export default function CategoryOrderScreen() {
     };
 
     return (
+        <div className="p-2">
         <div className="mt-4 p-4 bg-(--secondary) h-[80vh] md:h-[85vh] rounded-xl shadow-xl flex flex-col">
             <div className="flex justify-between items-center mb-4">
                 <h1 className="text-lg md:text-2xl font-bold">Warehouse Picking Order</h1>
@@ -198,6 +199,7 @@ export default function CategoryOrderScreen() {
             </Reorder.Group>
 
             {submitStatus && <SubmitResultModal status={submitStatus} message={""} onClose={() => setSubmitStatus(null)} collection="Categories" />}
+        </div>
         </div>
     );
 }

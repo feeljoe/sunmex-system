@@ -25,7 +25,7 @@ const noChange = <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 
 
 // --- HELPER COMPONENTS ---
 const ListCard = ({ title, headerRight, children, minHeight = "min-h-60" }: any) => (
-    <div className="bg-white rounded-xl shadow-xl p-2 flex flex-col">
+    <div className="bg-white rounded-3xl shadow-xl p-2 flex flex-col">
         <div className="flex justify-between items-center border-b pb-2 mb-2">
             <h3 className="font-bold">{title}</h3>
             {headerRight && <div className="flex gap-1 font-bold items-center">{headerRight}</div>}
@@ -43,7 +43,7 @@ const MetricLineCard = ({ title, current, previous, dataKey, prevDataKey, isCurr
     const sign = rawDiff > 0 ? arrowUp : rawDiff < 0 ? arrowDown : noChange;
 
     return (
-        <div className="bg-white rounded-xl shadow-xl p-4 flex flex-col justify-between h-auto">
+        <div className="bg-white rounded-3xl shadow-xl p-2 flex flex-col justify-between h-auto">
             <div className="flex flex-col justify-between items-start">
                 <h3 className="text-gray-500 font-bold uppercase text-[14px] tracking-wider mb-1">{title}</h3>
                 <div className="w-full h-40 flex">
@@ -76,12 +76,12 @@ const AOVCard = ({ title, current, previous, dataKey, prevDataKey, isCurrency = 
     const sign = rawDiff > 0 ? arrowUp : rawDiff < 0 ? arrowDown : noChange;
 
     return (
-        <div className="bg-white rounded-xl shadow-xl p-4 flex flex-col justify-between h-auto">
+        <div className="bg-white rounded-3xl shadow-xl p-2 flex flex-col justify-between h-auto">
             <div className="flex flex-col justify-between items-start">
                 <h3 className="text-gray-500 font-bold uppercase text-[14px] tracking-wider mb-1">{title}</h3>
                 <div className="w-full h-48 flex flex-col justify-center items-center gap-4">
-                <span className={`text-4xl font-bold`}>{isCurrency ? formatCurrency(current) : current}</span>
-                <div className={`flex gap-2 font-bold p-2 rounded-xl text-sm ${(isGood || percent === 0) ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700"}`}>
+                    <span className={`text-4xl font-bold`}>{isCurrency ? formatCurrency(current) : current}</span>
+                    <div className={`flex gap-2 font-bold p-2 rounded-xl text-sm ${(isGood || percent === 0) ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700"}`}>
                         <span className="flex items-center">{sign} {isCurrency ? formatCurrency(Math.abs(rawDiff)) : Math.abs(rawDiff)}</span>
                         <span className="flex items-center">({Math.abs(percent)}%)</span>
                     </div>
@@ -284,38 +284,44 @@ export default function DashboardClient({ userRole }: { userRole: string }) {
     };
 
     return (
-        <div className={`bg-(--secondary) p-2 flex flex-col gap-3 rounded-xl shadow-xl transition-all duration-300 ${sidebarOpen ? "md:w-[89vw]" : "md:w-[96vw]"} w-[96vw] h-[75vh] md:h-[88vh] overflow-y-auto overflow-x-hidden`}>
+        <div className={`bg-(--secondary) p-2 flex flex-col gap-2 rounded-3xl shadow-xl transition-all duration-300 ${sidebarOpen ? "lg:w-[calc(100dvw-272px)]" : "lg:w-[calc(100dvw-80px)]"} w-[calc(100dvw-16px)] h-[calc(100dvh)] overflow-y-auto overflow-x-hidden`}>
 
-            <div className={`flex md:justify-between md:w-full ${showFilters ? "flex-col gap-2 md:flex-row" : "w-full justify-between h-10"}`}>
-                <div className="flex w-full md:w-1/3">
+            <div className={`flex lg:justify-between lg:w-full ${showFilters ? "flex-col gap-2 lg:flex-row lg:flex-wrap" : "w-full justify-between h-10"}`}>
+                <div className="flex w-full lg:w-1/3 xl:w-1/4">
                     <DateRangePicker fromDate={fromDate} toDate={toDate} onChange={(f, t) => { setFromDate(f); setToDate(t); }} />
                 </div>
                 {showFilters && (!vendorId && !driverId && !warehouseId) && (
-                    <div className="flex gap-2 p-1 bg-gray-200 rounded-xl justify-between">
+                    <div className="flex gap-2 p-1 bg-gray-200 rounded-3xl justify-between">
                         {["all", "vendors", "drivers", "warehouse"].map(mode => (
-                            <button key={mode} onClick={() => setViewMode(mode as any)} className={`px-4 py-1 font-bold rounded-lg capitalize transition-all cursor-pointer ${viewMode === mode ? "bg-white shadow-md text-blue-800" : "text-gray-500 hover:bg-gray-300"}`}>
+                            <button key={mode} onClick={() => setViewMode(mode as any)} className={`px-3 py-1 font-bold rounded-3xl capitalize transition-all cursor-pointer ${viewMode === mode ? "bg-white shadow-md text-blue-800" : "text-gray-500 hover:bg-gray-300"}`}>
                                 {mode}
                             </button>
                         ))}
                     </div>
                 )}
                 {showFilters && (
-                    <div className="grid grid-cols md:grid-cols-3 gap-2 md:flex md:w-1/3 md:justify-around text-sm">
-                        <select value={vendorId} onChange={(e) => { setVendorId(e.target.value); setDriverId(""); setWarehouseId(""); setViewMode("vendors"); }} className="rounded-xl p-2 bg-white font-semibold outline-none shadow-sm cursor-pointer"><option value="">All Vendors</option>{vendorsList.map(v => <option key={v._id} value={v._id}>{v.firstName} {v.lastName}</option>)}</select>
-                        <select value={driverId} onChange={(e) => { setDriverId(e.target.value); setVendorId(""); setWarehouseId(""); setViewMode("drivers"); }} className="rounded-xl p-2 bg-white font-semibold outline-none shadow-sm cursor-pointer"><option value="">All Drivers</option>{driversList.map(d => <option key={d._id} value={d._id}>{d.firstName} {d.lastName}</option>)}</select>
-                        <select value={warehouseId} onChange={(e) => { setWarehouseId(e.target.value); setVendorId(""); setDriverId(""); setViewMode("warehouse"); }} className="rounded-xl p-2 bg-white font-semibold outline-none shadow-sm cursor-pointer"><option value="">All Warehouse</option>{warehouseList.map(w => <option key={w._id} value={w._id}>{w.firstName} {w.lastName}</option>)}</select>
+                    <div className="grid grid-cols gap-2 lg:flex lg:w-full lg:justify-between xl:w-1/4 xl:justify-around text-sm lg:text-[16px]">
+                        <div className="rounded-3xl bg-white h-10 shadow-md cursor-pointer">
+                            <select value={vendorId} onChange={(e) => { setVendorId(e.target.value); setDriverId(""); setWarehouseId(""); setViewMode("vendors"); }} className="w-full h-full font-semibold outline-none"><option value="">All Vendors</option>{vendorsList.map(v => <option key={v._id} value={v._id}>{v.firstName} {v.lastName}</option>)}</select>
+                        </div>
+                        <div className="rounded-3xl bg-white h-10 shadow-md cursor-pointer">
+                            <select value={driverId} onChange={(e) => { setDriverId(e.target.value); setVendorId(""); setWarehouseId(""); setViewMode("drivers"); }} className="w-full h-full font-semibold outline-none"><option value="">All Drivers</option>{driversList.map(d => <option key={d._id} value={d._id}>{d.firstName} {d.lastName}</option>)}</select>
+                        </div>
+                        <div className="rounded-3xl bg-white h-10 shadow-md cursor-pointer">
+                            <select value={warehouseId} onChange={(e) => { setWarehouseId(e.target.value); setVendorId(""); setDriverId(""); setViewMode("warehouse"); }} className="w-full h-full font-semibold outline-none"><option value="">All Warehouse</option>{warehouseList.map(w => <option key={w._id} value={w._id}>{w.firstName} {w.lastName}</option>)}</select>
+                        </div>
                     </div>
                 )}
-                <div className={`flex gap-2 w-full md:w-1/3 justify-end ${showFilters ? "mt-2" : ""} md:mt-0`}>
+                <div className={`flex gap-2 w-full xl:w-1/4 justify-end ${showFilters ? "mt-2" : ""} lg:mt-0`}>
                     <RefreshButton onRefresh={() => {
                         if (!isDataRequested) setIsDataRequested(true);
                         else fetchDashboard();
                     }} loading={loading} />
-                    <button onClick={() => setShowFilters(!showFilters)} className={`cursor-pointer md:h-10 flex gap-2 p-2 ${showFilters ? "bg-yellow-400 text-yellow-900" : "bg-yellow-900 text-white"} hover:text-white hover:bg-yellow-900 rounded-xl text-xs font-bold items-center`}>
+                    <button onClick={() => setShowFilters(!showFilters)} className={`cursor-pointer lg:h-10 flex gap-2 p-2 ${!showFilters ? "bg-yellow-400 text-yellow-900" : "bg-yellow-900 text-white"} hover:text-white hover:bg-yellow-900 rounded-2xl text-xs font-bold items-center xl:hidden`}>
                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="size-5">
                             <path strokeLinecap="round" strokeLinejoin="round" d="M12 3c2.755 0 5.455.232 8.083.678.533.09.917.556.917 1.096v1.044a2.25 2.25 0 0 1-.659 1.591l-5.432 5.432a2.25 2.25 0 0 0-.659 1.591v2.927a2.25 2.25 0 0 1-1.244 2.013L9.75 21v-6.568a2.25 2.25 0 0 0-.659-1.591L3.659 7.409A2.25 2.25 0 0 1 3 5.818V4.774c0-.54.384-1.006.917-1.096A48.32 48.32 0 0 1 12 3Z" />
                         </svg>
-                        <span>{showFilters ? "Hide Filters" : "Show Filters"}</span>
+                        <span className="hidden lg:block">{showFilters ? "Hide Filters" : "Show Filters"}</span>
                     </button>
                 </div>
             </div>
@@ -349,7 +355,7 @@ export default function DashboardClient({ userRole }: { userRole: string }) {
                         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2">
                             <MetricLineCard title="Total Revenue" current={data?.metrics?.sales?.current} previous={data?.metrics?.sales?.previous} dataKey="revenue" prevDataKey="prevRevenue" isCurrency color="#10b981" chartData={groupedChartData} />
                             <MetricLineCard title="Total Refunded" current={data?.metrics?.credits?.current} previous={data?.metrics?.credits?.previous} dataKey="refunds" prevDataKey="prevRefunds" isCurrency inverseTrend color="#ef4444" chartData={groupedChartData} />
-                            
+
                             <AOVCard title="Average Order Value" current={data?.metrics?.aov?.current} previous={data?.metrics?.aov?.previous} dataKey="aov" prevDataKey="prevAov" isCurrency color="#8b5cf6" chartData={groupedChartData} />
                             <MetricLineCard title="Delivered Orders" current={data?.metrics?.ordersDelivered?.current} previous={data?.metrics?.ordersDelivered?.previous} dataKey="orders" prevDataKey="prevOrders" color="#3b82f6" chartData={groupedChartData} />
                         </div>
@@ -389,7 +395,7 @@ export default function DashboardClient({ userRole }: { userRole: string }) {
                                     </div>
                                 ))}
                             </ListCard>
-                            <div className="bg-white rounded-xl shadow-xl p-2 flex flex-col justify-center items-center h-full min-h-[400px]">
+                            <div className="bg-white rounded-3xl shadow-xl p-2 flex flex-col justify-center items-center h-full min-h-[400px]">
                                 <h3 className="font-bold text-md border-b pb-2 w-full text-left">Revenue Split</h3>
                                 <ResponsiveContainer width="100%" height="100%">
                                     <PieChart>

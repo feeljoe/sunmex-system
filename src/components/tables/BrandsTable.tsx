@@ -100,7 +100,7 @@ export function BrandsTable() {
 
   return (
     <>
-      <div className='h-full w-full'>
+      <div className='h-full w-full p-2'>
         <div className="flex items-center justify-end py-2">
           <Link href="/pages/catalogues/brands/add-brand">
             <button className="flex gap-2 p-3 mb-1 items-center font-mono font-bold rounded-xl bg-blue-400 text-blue-800 hover:text-white hover:bg-blue-800 transition-all duration:300 hover:-translate-y-2 cursor-pointer">
@@ -111,7 +111,7 @@ export function BrandsTable() {
             </button>
           </Link>
         </div>
-        <div className='flex flex-col h-[75vh] bg-(--secondary) shadow-xl rounded-xl p-5'>
+        <div className='flex flex-col h-[calc(100dvh-150px)] bg-(--secondary) shadow-xl rounded-xl p-5'>
           <div className="flex justify-between items-center gap-5 mb-4">
             <SearchBar
               placeholder="Search brands..."

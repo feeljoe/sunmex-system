@@ -17,6 +17,7 @@ import CancelOrderModal from "../modals/CancelPreorderModal";
 import PreorderMobileCard from "../mobile/PreorderMobileCard";
 import PreorderMobileDetailsModal from "../modals/PreorderMobileDetailsModal";
 import PreorderMobileFiltersModal from "../modals/PreorderMobileFiltersModal";
+import { FloatingAddLink } from "@/app/components/FloatingAddContext";
 
 export function PreordersTable({ userRole, userId }: { userRole: string, userId: string }) {
   const statusColors: Record<string, string> = {
@@ -307,18 +308,12 @@ export function PreordersTable({ userRole, userId }: { userRole: string, userId:
   };
 
   return (
-    <div className={`flex h-[calc(100dvh-100px)] min-h-0 min-w-0 w-full flex-col transition-all duration-300 lg:h-[86vh] ${sidebarOpen ? "lg:w-[89vw]" : "lg:w-[96vw]"}`}>
-      <div className="flex items-center justify-end mb-1">
-        <Link href="/pages/sales/preorders/add-preorder">
-          <button className="flex gap-2 p-2 font-mono font-bold rounded-xl bg-blue-400 text-blue-800 hover:text-white hover:bg-blue-800 transition-all duration:300 hover:-translate-y-2 cursor-pointer">
-            Make Pre Order
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="size-6">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5V6a3.75 3.75 0 1 0-7.5 0v4.5m11.356-1.993 1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 0 1-1.12-1.243l1.264-12A1.125 1.125 0 0 1 5.513 7.5h12.974c.576 0 1.059.435 1.119 1.007ZM8.625 10.5a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm7.5 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" />
-            </svg>
-          </button>
-        </Link>
-      </div>
-      <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden rounded-xl bg-(--secondary) p-2 shadow-xl">
+    <div className={`p-0.5 flex h-[calc(100dvh-20px)] lg:h-[calc(100dvh-120px)]  min-h-0 min-w-0 w-[calc(100dvw-8px)] flex-col transition-all duration-300 ${sidebarOpen ? "lg:w-[calc(100dvw-264px)]" : "lg:w-[calc(100dvw-72px)]"}`}>
+      <FloatingAddLink
+        href="/pages/sales/preorders/add-preorder"
+        label="Make Preorder"
+      />
+      <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden rounded-3xl lg:rounded-xl bg-(--secondary) p-1 shadow-xl">
         <div className="mb-2 flex shrink-0 items-center gap-2 lg:hidden">
           <div className="min-w-0 flex-1">
             <SearchBar
@@ -332,7 +327,7 @@ export function PreordersTable({ userRole, userId }: { userRole: string, userId:
             onClick={() => setMobileFiltersOpen(true)}
             aria-label="Open preorder filters"
             title="Filters"
-            className={`relative flex p-1.5 shrink-0 items-center justify-center rounded-xl shadow-sm transition-colors ${Object.keys(activeFilters).length > 0 ||
+            className={`relative flex p-1.5 shrink-0 items-center justify-center rounded-2xl lg:rounded-xl shadow-sm transition-colors ${Object.keys(activeFilters).length > 0 ||
               vendorInput ||
               routeInput ||
               warehouseInput
@@ -663,7 +658,7 @@ export function PreordersTable({ userRole, userId }: { userRole: string, userId:
               No preorders found.
             </div>
           ) : (
-            <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 items-start gap-1 sm:grid-cols-2">
               {paginatedItems.map((it: any) => (
                 <PreorderMobileCard
                   key={it._id}
@@ -697,31 +692,31 @@ export function PreordersTable({ userRole, userId }: { userRole: string, userId:
         </div>
 
         {/* FOOTER */}
-        <div className="flex flex-col md:flex-row justify-between items-center mt-2 gap-2">
-          <div className="flex gap-2 w-full md:w-auto justify-between items-center">
+        <div className="flex flex-col md:flex-row justify-between items-center mt-1 gap-1">
+          <div className="flex gap-1 w-full md:w-auto justify-between items-center">
             {userRole === "admin" && selectedIds.length > 0 && (
-              <button onClick={() => { setSelectedPreorder2(null); setAssignRouteModalOpen(true); }} className="text-sm md:text-[16px] font-bold p-2 bg-blue-400 text-blue-800 hover:text-white rounded-xl shadow-xl hover:bg-blue-800 transition-all duration:300 cursor-pointer">
+              <button onClick={() => { setSelectedPreorder2(null); setAssignRouteModalOpen(true); }} className="text-sm md:text-[16px] font-bold p-2 bg-blue-400 text-blue-800 hover:text-white rounded-3xl lg:rounded-xl shadow-xl hover:bg-blue-800 transition-all duration:300 cursor-pointer">
                 Assign {selectedIds.length} Selected
               </button>
             )}
             {userRole === "admin" && (
               <button
                 onClick={exportForRoutes}
-                className="text-sm md:text-[16px] p-2 font-bold bg-green-400 text-green-800 hover:text-white rounded-xl shadow-xl hover:bg-green-800 cursor-pointer transition-all duration:300"
+                className="text-sm md:text-[16px] p-2 font-bold bg-green-400 text-green-800 hover:text-white rounded-3xl lg:rounded-xl shadow-xl hover:bg-green-800 cursor-pointer transition-all duration:300"
               >
                 Export for Routes
               </button>
             )}
           </div>
-          <div className="text-sm md:text-[16px] flex w-full md:w-auto font-mono font-bold items-center justify-between gap-4">
+          <div className="text-sm md:text-[16px] flex w-full md:w-auto font-mono font-bold items-center justify-between gap-1">
             <span className="hidden lg:block">
               Showing {paginatedItems.length} of {filteredItems.length} Records
             </span>
-            <button disabled={page === 1} onClick={() => handleSetPage("back")} className={`p-2 bg-blue-400 text-blue-800 rounded-xl shadow-xl ${page === 1 ? "" : "hover:bg-blue-800 hover:text-white cursor-pointer"} disabled:opacity-50`}>
+            <button disabled={page === 1} onClick={() => handleSetPage("back")} className={`p-2 bg-blue-400 text-blue-800 rounded-3xl lg:rounded-xl shadow-xl ${page === 1 ? "" : "hover:bg-blue-800 hover:text-white cursor-pointer"} disabled:opacity-50`}>
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="size-6"><path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18" /></svg>
             </button>
-            <span className="px-3 py-1">Page {page} of {totalPages}</span>
-            <button disabled={page >= totalPages} onClick={() => handleSetPage("forward")} className={`p-2 bg-blue-400 text-blue-800 rounded-xl shadow-xl ${page >= totalPages ? "" : "hover:bg-blue-800 hover:text-white cursor-pointer"} disabled:opacity-50`}>
+            <span className="px-2 py-1">Page {page} of {totalPages}</span>
+            <button disabled={page >= totalPages} onClick={() => handleSetPage("forward")} className={`p-2 bg-blue-400 text-blue-800 rounded-3xl lg:rounded-xl shadow-xl ${page >= totalPages ? "" : "hover:bg-blue-800 hover:text-white cursor-pointer"} disabled:opacity-50`}>
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="size-6"><path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" /></svg>
             </button>
           </div>

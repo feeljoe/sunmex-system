@@ -95,7 +95,7 @@ export default function PreorderMobileCard({ preorder: p, userRole, selected, on
     const showPayment = status === "delivered";
 
     return (
-        <article className={`min-w-0 overflow-hidden rounded-2xl border bg-white shadow-sm transition-all ${selected ? "border-blue-500 ring-2 ring-blue-200" : "border-gray-200"}`}>
+        <article className={`min-w-0 overflow-hidden rounded-3xl sm:rounded-2xl border bg-white shadow-sm transition-all ${selected ? "border-blue-500 ring-2 ring-blue-200" : "border-gray-200"}`}>
             <button
                 type="button"
                 onClick={onOpen}

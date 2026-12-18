@@ -17,6 +17,7 @@ import CreditMemoMobileCard from "../mobile/CreditMemoMobileCard";
 import CreditMemoMobileDetailsModal from "../modals/CreditMemoMobileDetailsModal";
 import CreditMemoMobileFiltersModal from "../modals/CreditMemoMobileFiltersModal";
 import { useSidebar } from "@/app/components/SideBarContext";
+import { FloatingAddLink } from "@/app/components/FloatingAddContext";
 
 export function CreditMemosTable({ userRole, userId }: { userRole: string; userId: string }) {
   const statusColors: Record<string, string> = {
@@ -255,18 +256,12 @@ export function CreditMemosTable({ userRole, userId }: { userRole: string; userI
 
 
   return (
-    <div className={`flex h-[calc(100dvh-100px)] min-h-0 min-w-0 w-full flex-col transition-all duration-300 lg:h-[86vh] ${sidebarOpen ? "lg:w-[89vw]" : "lg:w-[96vw]"}`}>
-      <div className="flex items-center justify-end py-2">
-        <Link href="/pages/sales/creditmemo/add-creditmemo">
-          <button className="flex gap-2 p-2 font-mono font-bold rounded-xl bg-blue-400 text-blue-800 hover:text-white hover:bg-blue-800 transition-all duration:300 hover:-translate-y-2 cursor-pointer">
-            Make Credit Memo
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="size-7">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 10.5V6a3.75 3.75 0 1 0-7.5 0v4.5m11.356-1.993 1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 0 1-1.12-1.243l1.264-12A1.125 1.125 0 0 1 5.513 7.5h12.974c.576 0 1.059.435 1.119 1.007ZM8.625 10.5a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Zm7.5 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" />
-            </svg>
-          </button>
-        </Link>
-      </div>
-      <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden rounded-xl bg-(--secondary) p-2 shadow-xl">
+    <div className={`p-0.5 flex h-[calc(100dvh-20px)] lg:h-[calc(100dvh-120px)]  min-h-0 min-w-0 w-[calc(100dvw-8px)] flex-col transition-all duration-300 ${sidebarOpen ? "lg:w-[calc(100dvw-264px)]" : "lg:w-[calc(100dvw-72px)]"}`}>
+      <FloatingAddLink
+        href="/pages/sales/creditmemo/add-creditmemo"
+        label="Add Credit Memo"
+      />
+      <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden rounded-3xl bg-(--secondary) p-1 shadow-xl">
         <div className="mb-2 flex shrink-0 items-center gap-2 lg:hidden">
           <div className="min-w-0 flex-1">
             <SearchBar
@@ -279,7 +274,7 @@ export function CreditMemosTable({ userRole, userId }: { userRole: string; userI
             type="button"
             onClick={() => setMobileFiltersOpen(true)}
             aria-label="Open credit memo filters"
-            className={`relative flex shrink-0 items-center justify-center rounded-xl p-2 ${Object.keys(activeFilters).length > 0 ||
+            className={`relative flex shrink-0 items-center justify-center rounded-2xl lg:rounded-xl p-2 ${Object.keys(activeFilters).length > 0 ||
               vendorInput || routeInput ? "bg-blue-600 text-white" : "bg-blue-400 text-blue-800"}`}
           >
             <svg
@@ -692,7 +687,7 @@ export function CreditMemosTable({ userRole, userId }: { userRole: string; userI
                 handleSetPage("back");
                 setTimeout(() => setSubmitStatus(null), 1000);
               }}
-              className={`p-2 bg-blue-400 text-blue-800 rounded-xl shadow-xl ${page === 1 ? "" : "hover:bg-blue-800 hover:text-white cursor-pointer"} disabled:opacity-50`}
+              className={`p-2 bg-blue-400 text-blue-800 rounded-3xl lg:rounded-xl shadow-xl ${page === 1 ? "" : "hover:bg-blue-800 hover:text-white cursor-pointer"} disabled:opacity-50`}
             >
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="size-6">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5 3 12m0 0 7.5-7.5M3 12h18" />
@@ -709,7 +704,7 @@ export function CreditMemosTable({ userRole, userId }: { userRole: string; userI
                 handleSetPage("forward")
                 setTimeout(() => setSubmitStatus(null), 1000);
               }}
-              className={`p-2 bg-blue-400 text-blue-800 rounded-xl shadow-xl ${page >= totalPages ? "" : "hover:bg-blue-800 hover:text-white cursor-pointer"} disabled:opacity-50`}
+              className={`p-2 bg-blue-400 text-blue-800 rounded-3xl lg:rounded-xl shadow-xl ${page >= totalPages ? "" : "hover:bg-blue-800 hover:text-white cursor-pointer"} disabled:opacity-50`}
             >
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="size-6">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" />
