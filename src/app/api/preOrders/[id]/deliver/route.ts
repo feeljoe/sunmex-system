@@ -1,5 +1,4 @@
-import {validateInventoryLineSet} from "@/lib/inventory/completeLineSet";
-import {validateQuantity} from "@/lib/inventory/validateQuantity";
+import {normalizeDeliveryCounts} from "@/lib/inventory/completeLineSet";
 import {mobileAccountAllowed} from "@/lib/mobileAuth";
 import {
   connectToDatabase,
@@ -186,73 +185,25 @@ export async function PATCH(
     // ==================================================
     // APPLY DRIVER COUNTS TO PREORDER
     // ==================================================
-    validateInventoryLineSet(preorder.products,products,true);
+    const counts = normalizeDeliveryCounts(preorder.products,products);
 
-    for (
-      const line of preorder.products
-    ) {
-
-      const lineInventoryId =
-        typeof line.productInventory ===
-          "object"
-          ? line.productInventory
-            ?._id
-            ?.toString()
-          : line.productInventory
-            ?.toString();
-
-
-      if (!lineInventoryId) {
-        throw new Error(
-          "Preorder contains an invalid inventory reference"
-        );
+    for (const [index,line] of preorder.products.entries()) {
+      const count = counts[index];
+      line.deliveredQuantity = count.deliveredQuantity;
+      line.deviationReason = count.deviationReason;
+      if (count.omitted && count.picked > 0) {
+        console.warn("Omitted delivery product awaiting warehouse reconciliation", {
+          preorder: preorder.number,
+          inventoryId: count.inventoryId,
+          pickedQuantity: count.picked,
+        });
       }
-
-
-      const update =
-        products.find(
-          (incoming: any) => {
-
-            const incomingId =
-              typeof incoming.productInventory ===
-                "object"
-                ? incoming
-                  .productInventory
-                  ?._id
-                  ?.toString()
-                : incoming
-                  .productInventory
-                  ?.toString();
-
-
-            return (
-              incomingId ===
-              lineInventoryId
-            );
-
-          }
-        );
-
-
-      if (update) {
-
-        line.deliveredQuantity = validateQuantity(update.deliveredQuantity,"Delivered quantity");
-        if(line.deliveredQuantity < validateQuantity(line.pickedQuantity,"Picked quantity") && !["damaged","missing","returned"].includes(update.deviationReason))
-          throw new Error("A valid deviation reason is required for undelivered products");
-
-
-        line.deviationReason =
-          update.deviationReason ??
-          null;
-
-      } else {
-
-        throw new Error("Missing delivery count for product");
-
-      }
-
     }
 
+    // A finalized delivery with remaining picked stock must be reconciled.
+    if (counts.some(count=>count.picked>count.deliveredQuantity)) {
+      preorder.warehouseReturnProcessed = false;
+    }
 
     // ==================================================
     // TOTALS

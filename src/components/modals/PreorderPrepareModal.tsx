@@ -40,8 +40,8 @@ export default function PreorderPrepareModal({
     const mapped = preorder.products.map((p: any) => ({
       productInventory: p.productInventory._id,
       product: p.productInventory.product,
-      originalQuantity: p.quantity,
-      deliveredQuantity: p.quantity,
+      originalQuantity: Number(p.pickedQuantity ?? 0),
+      deliveredQuantity: Number(p.pickedQuantity ?? 0),
       remainingOnRoute: 0,
       unitPrice: p.effectiveUnitPrice ?? p.unitPrice ?? p.actualCost ?? 0,
     }));
@@ -100,7 +100,7 @@ export default function PreorderPrepareModal({
     setSubmitStatus("loading");
 
     try {
-      await fetch(`/api/preOrders/${preorder._id}/deliver`, {
+      const response = await fetch(`/api/preOrders/${preorder._id}/deliver`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -115,6 +115,11 @@ export default function PreorderPrepareModal({
           })),
         }),
       });
+
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(result.error || "Delivery could not be completed");
+      }
 
       setSubmitStatus("success");
       setConfirming(false);

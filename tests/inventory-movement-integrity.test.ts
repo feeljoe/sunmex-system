@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {allocateLotsForPicking} from "../src/lib/inventory/allocateLots";
 import {reserveLoadRequestLots} from "../src/lib/inventory/reserveLoadRequestLots";
-import {validateInventoryLineSet} from "../src/lib/inventory/completeLineSet";
+import {validateInventoryLineSet,normalizeDeliveryCounts} from "../src/lib/inventory/completeLineSet";
 import {closePreorderLots} from "../src/lib/inventory/preorderLotMovement";
 import {pickedByProduct,creditMemoUsesWarehouse,strictLocation} from "../src/lib/inventory/creditMemoMovement";
 
@@ -53,3 +53,18 @@ assert.equal(creditMemoUsesWarehouse({inventoryMovementScope:"warehouse"}),true)
 assert.throws(()=>strictLocation("unknown"));
 assert.equal(strictLocation("tucson"),"tucson");
 console.log("Inventory movement assertions passed");
+
+// Delivery intentionally supports old clients that omit unpicked/undelivered
+// lines, while assembly still requires the entire set.
+const deliveryLines=[{productInventory:a,pickedQuantity:10},{productInventory:b,pickedQuantity:5}];
+const delivery=normalizeDeliveryCounts(deliveryLines,[{productInventory:a,deliveredQuantity:8,deviationReason:"returned"}]);
+assert.deepEqual(delivery.map(x=>[x.deliveredQuantity,x.deviationReason,x.picked-x.deliveredQuantity]),[[8,"returned",2],[0,"missing",5]]);
+const zeroPick=normalizeDeliveryCounts([{productInventory:a,pickedQuantity:0},{productInventory:b,pickedQuantity:5}],[{productInventory:b,deliveredQuantity:5}]);
+assert.deepEqual(zeroPick.map(x=>[x.deliveredQuantity,x.deviationReason]),[[0,null],[5,null]]);
+assert.throws(()=>normalizeDeliveryCounts(deliveryLines,[]),/completely undelivered/);
+assert.throws(()=>normalizeDeliveryCounts(deliveryLines,[{productInventory:a,deliveredQuantity:11}]),/exceed/);
+assert.throws(()=>normalizeDeliveryCounts(deliveryLines,[{productInventory:a,deliveredQuantity:3}]),/deviation reason/);
+assert.throws(()=>normalizeDeliveryCounts(deliveryLines,[{productInventory:a,deliveredQuantity:10},{productInventory:a,deliveredQuantity:10}]),/Duplicate/);
+assert.throws(()=>normalizeDeliveryCounts(deliveryLines,[{productInventory:"unknown",deliveredQuantity:1}]),/unknown/);
+assert.equal(normalizeDeliveryCounts(deliveryLines,[{productInventory:a,deliveredQuantity:0,deviationReason:"returned"},{productInventory:b,deliveredQuantity:0,deviationReason:"missing"}]).length,2);
+console.log("Delivery subset compatibility assertions passed");
