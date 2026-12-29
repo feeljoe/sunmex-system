@@ -2,6 +2,8 @@ import mongoose, { type ClientSession } from "mongoose";
 import InventoryReview from "@/models/InventoryReview";
 import { getInventoryModel, getInventoryQuery, type InventoryLocation } from "@/utils/inventoryResolver";
 import { assertWholeQuantity, InventoryAdjustmentError } from "./validation";
+import { buildAutomaticPhysicalPlan, type PhysicalPlan, type PhysicalPreview } from "./planPhysicalAdjustment";
+export type { PhysicalPlan } from "./planPhysicalAdjustment";
 
 const fail = (message: string): never => { throw new InventoryAdjustmentError(message, 409); };
 const quantity = (value: unknown, label: string): number => {
@@ -21,14 +23,6 @@ const dateOf = (v: unknown): Date | null => {
   if (!Number.isFinite(d.getTime()) || d.toISOString().slice(0,10) !== v) throw new InventoryAdjustmentError("Invalid expiration date", 400);
   return d;
 };
-export type PhysicalPlan = {
-  approvedQuantity: number;
-  mode: "lots" | "counterOnly";
-  snapshotAt: string;
-  lots: {lotId: string; quantity: number}[];
-  newLot: {quantity: number; unitCost: number; expirationDate: string | null} | null;
-};
-
 async function getPendingReviewQuantity(productId: unknown, location: InventoryLocation, session: ClientSession) {
   // The supplied picking API generates InventoryReview only for Phoenix.
   if (location !== "phoenix") return 0;
@@ -38,44 +32,67 @@ async function getPendingReviewQuantity(productId: unknown, location: InventoryL
   return total;
 }
 
+function makePreview(inventory: any, inventoryId: string, pendingReviewQuantity: number): PhysicalPreview {
+  return {
+    inventoryId, snapshotAt: new Date(inventory.updatedAt).toISOString(),
+    currentInventory: inventory.currentInventory, inactiveInventory: inventory.inactiveInventory,
+    preSavedInventory: inventory.preSavedInventory, onRouteInventory: inventory.onRouteInventory,
+    pendingReviewQuantity,
+    lots: (inventory.lots ?? []).map((lot: any) => ({
+      lotId: String(lot._id), lotNumber: lot.lotNumber ?? "", currentQty: lot.currentQty,
+      reservedQty: lot.onRouteReservedQty ?? 0, unitCost: lot.cost ?? null,
+      receivedAt: lot.receivedAt ? new Date(lot.receivedAt).toISOString() : null,
+      expirationDate: lot.expirationDate ? new Date(lot.expirationDate).toISOString() : null,
+    })),
+  };
+}
+
 export async function getPhysicalPreview(inventoryId: string, productId: string, location: InventoryLocation, session: ClientSession) {
   const Inventory = getInventoryModel(location);
   const inventory: any = await Inventory.findOne({_id: inventoryId, product: productId, ...getInventoryQuery(location)}).session(session).lean();
   if (!inventory) throw new InventoryAdjustmentError("Inventory record not found",404);
-  const lots = (inventory.lots ?? []).map((lot: any) => ({
-    lotId: String(lot._id), lotNumber: lot.lotNumber ?? "", currentQty: lot.currentQty,
-    reservedQty: lot.onRouteReservedQty ?? 0, unitCost: lot.cost ?? null,
-    expirationDate: lot.expirationDate ?? null,
-  }));
-  return {inventoryId, snapshotAt: new Date(inventory.updatedAt).toISOString(),
-    currentInventory: inventory.currentInventory, inactiveInventory: inventory.inactiveInventory,
-    preSavedInventory: inventory.preSavedInventory, onRouteInventory: inventory.onRouteInventory,
-    pendingReviewQuantity: await getPendingReviewQuantity(inventory.product,location,session), lots};
+  return makePreview(inventory, inventoryId, await getPendingReviewQuantity(inventory.product, location, session));
 }
 
-export async function applyPhysicalAdjustment({ inventoryId, productId, inventoryLocation, field, originalQuantity, requestSnapshotAt, plan, adjustmentNumber, adjustmentId, session }: {
+export async function applyPhysicalAdjustment({ inventoryId, productId, inventoryLocation, field, originalQuantity, requestedDifference, requestSnapshotAt, requestReasonCode, requestExpirationDate, plan, adjustmentNumber, adjustmentId, session }: {
   inventoryId: string; productId: string; inventoryLocation: InventoryLocation;
   field: "currentInventory" | "inactiveInventory"; originalQuantity: number;
-  requestSnapshotAt: Date; plan: unknown; adjustmentNumber: string; adjustmentId: string; session: ClientSession;
+  requestedDifference: number; requestSnapshotAt: Date; requestReasonCode?: string;
+  requestExpirationDate?: string; plan?: unknown; adjustmentNumber: string; adjustmentId: string; session: ClientSession;
 }) {
   if (!session.inTransaction()) throw new InventoryAdjustmentError("Transaction required",500);
   if (field !== "currentInventory" && field !== "inactiveInventory") throw new InventoryAdjustmentError("Invalid physical inventory field",400);
-  const p = plan as PhysicalPlan | null;
-  if (!p || typeof p !== "object" || !["lots","counterOnly"].includes(p.mode) || !Array.isArray(p.lots) || p.lots.length > 500 || typeof p.snapshotAt !== "string") throw new InventoryAdjustmentError("Invalid physical adjustment plan",400);
-  const target = quantity(p.approvedQuantity,"Approved quantity");
   const Inventory = getInventoryModel(inventoryLocation);
   const inventory: any = await Inventory.findOne({_id:inventoryId, product:productId,...getInventoryQuery(inventoryLocation)}).session(session);
   if (!inventory) throw new InventoryAdjustmentError("Inventory record not found",404);
   const before = quantity(inventory[field],"Recorded inventory");
   const updatedAt = new Date(inventory.updatedAt).getTime();
-  if (before !== originalQuantity || updatedAt !== new Date(requestSnapshotAt).getTime() || updatedAt !== Date.parse(p.snapshotAt)) fail("Inventory changed since the physical count. Obtain a fresh count and request before approval.");
-  const delta = target-before;
-  if (!delta) throw new InventoryAdjustmentError("Approved quantity must change the inventory balance",400);
+  // Apply the immutable requested DIFFERENCE to the latest balance.
+  // A movement after counting is not itself a reason to block the review.
+  const delta = requestedDifference;
+  if (!Number.isSafeInteger(delta) || !delta) throw new InventoryAdjustmentError("Invalid requested difference",400);
+  const target = before + delta;
+  if (!Number.isSafeInteger(target) || target < 0) fail("The requested correction would make live inventory negative. Verify the count before approval.");
+  const conflict = before !== originalQuantity || updatedAt !== new Date(requestSnapshotAt).getTime();
   const presaved = quantity(inventory.preSavedInventory,"Presaved inventory");
   quantity(inventory.currentInventory,"Current inventory");
   quantity(inventory.onRouteInventory,"On Route inventory");
   quantity(inventory.inactiveInventory,"Inactive inventory");
   const pending = await getPendingReviewQuantity(inventory.product,inventoryLocation,session);
+  if ((requestReasonCode === "damagedProduct" || requestReasonCode === "productExpired") && delta >= 0) fail("Damage and expiration require an inventory decrease");
+  let p: PhysicalPlan;
+  if (plan == null) {
+    const automatic = buildAutomaticPhysicalPlan(field, delta, makePreview(inventory, inventoryId, pending), requestReasonCode, requestExpirationDate);
+    if (!automatic.plan) fail(automatic.issue ?? "Verify lot treatment before approval");
+    p = automatic.plan!;
+  } else {
+    p = plan as PhysicalPlan;
+    if (typeof p !== "object" || !["lots","counterOnly"].includes(p.mode) || !Array.isArray(p.lots) || p.lots.length > 500 || typeof p.snapshotAt !== "string" || !Number.isFinite(Date.parse(p.snapshotAt))) {
+      throw new InventoryAdjustmentError("Invalid physical adjustment plan",400);
+    }
+    // A manual override specifies lots, not a stale target or a different delta.
+    // Each selected lot is checked against the live balance below.
+  }
   if (field === "inactiveInventory") {
     if (p.mode !== "counterOnly") fail("Inactive inventory has no lot attribution; only verified counter corrections are enabled");
     if (target < pending) fail(`Inactive inventory cannot fall below ${pending} units in pending InventoryReview records`);
@@ -128,6 +145,10 @@ if (field === "currentInventory") {
       allocated = add(allocated,units,"Total lot adjustment");
       const lot = inventory.lots.id(item.lotId);
       if (!lot) fail("Selected lot no longer exists");
+      if (requestReasonCode === "productExpired") {
+        const recordedExpiry = lot.expirationDate ? new Date(lot.expirationDate).toISOString().slice(0, 10) : null;
+        if (!requestExpirationDate || recordedExpiry !== requestExpirationDate) fail("Selected lot does not match the reported expiration date");
+      }
       const q = quantity(lot.currentQty,"Lot quantity");
       const r = quantity(lot.onRouteReservedQty ?? 0,"Lot reserved quantity");
       const lotDelta = Math.sign(delta)*units;
@@ -163,5 +184,5 @@ if (field === "currentInventory") {
   }
   inventory[field]=target;
   await inventory.save({session});
-  return {approvedQuantity:target,approvedDifference:delta,inventoryBeforeAdjustment:before,inventoryAfterAdjustment:target,lotAdjustments,actualCostImpact:p.mode === "lots" ? Math.round(costImpact*100)/100 : null,inventoryConflictAcknowledged:false};
+  return {approvedQuantity:target,approvedDifference:delta,inventoryBeforeAdjustment:before,inventoryAfterAdjustment:target,lotAdjustments,actualCostImpact:p.mode === "lots" ? Math.round(costImpact*100)/100 : null,inventoryConflictAcknowledged:conflict || updatedAt !== Date.parse(p.snapshotAt)};
 }

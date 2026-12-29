@@ -31,6 +31,12 @@ export async function GET(req: Request) {
     const userRole = searchParams.get("userRole")?.trim() || "";
 
     const query: any = {};
+    const accountStatus=searchParams.get("accountStatus");
+    const payrollStatus=searchParams.get("payrollStatus");
+    if(accountStatus==="active")query.isActive={$ne:false};
+    if(accountStatus==="inactive")query.isActive=false;
+    if(payrollStatus==="included")query.payrollEnabled={$ne:false};
+    if(payrollStatus==="excluded")query.payrollEnabled=false;
 
     if (userRole) {
       query.userRole = userRole;
@@ -46,7 +52,7 @@ export async function GET(req: Request) {
     }
     const [items, total] = await Promise.all([
       User.find(query)
-        .select("-password")
+        .select("-password -authVersion")
         .sort({ firstName: 1, lastName: 1 })
         .skip((page - 1) * limit)
         .limit(limit),
@@ -84,6 +90,9 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
 
+    for(const field of ["isActive","payrollEnabled"]){
+      if(body[field]!==undefined&&typeof body[field]!=="boolean")return NextResponse.json({error:`Invalid ${field}`},{status:400});
+    }
     const username = String(body.username ?? "")
       .trim()
       .toLowerCase();
@@ -117,12 +126,15 @@ export async function POST(req: Request) {
       userRole: body.userRole,
       salary: body.salary ?? 0,
       location: body.location,
+      payrollEnabled: body.payrollEnabled ?? true,
+      isActive: body.isActive ?? true,
       password: hashedPassword,
     });
 
     const safeUser = newUser.toObject();
 
     delete safeUser.password;
+    delete safeUser.authVersion;
 
     return NextResponse.json(safeUser, { status: 201 });
   } catch (err: any) {

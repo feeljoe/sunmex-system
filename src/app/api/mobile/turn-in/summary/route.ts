@@ -56,7 +56,7 @@ export async function GET(req: Request) {
   } catch (err: any) {
     return NextResponse.json(
       { error: err.message },
-      { status: 500 }
+      { status: err.message === "Unauthorized" ? 401 : 500 }
     );
   }
 }

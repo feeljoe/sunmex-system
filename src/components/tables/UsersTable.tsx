@@ -1,8 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ConfirmModal } from "../modals/ConfirmModal";
-import { userConfirmConfig } from "../modals/configConfirms/confirmConfig";
 import SubmitResultModal from "../modals/SubmitResultModal";
 import { SearchBar } from "../ui/SearchBar";
 import { useList } from "@/utils/useList";
@@ -16,54 +14,28 @@ export function UsersTable() {
     const [page, setPage] = useState(1);
     const [limit, setLimit] = useState(100);
     const [search, setSearch] = useState("");
+    const [accountStatus,setAccountStatus]=useState("");
+    const [payrollStatus,setPayrollStatus]=useState("");
     const { items, total, reload } = useList('/api/users', {
         page,
         limit,
         search,
+        accountStatus,
+        payrollStatus,
     });
 
     useEffect(() => {
         setPage(1);
-    }, [search]);
+    }, [search,accountStatus,payrollStatus]);
 
     useEffect(() => {
         setTimeout(() => { setSubmitStatus(null); }, 3000);
     }, [reload]);
 
-    const [confirmOpen, setConfirmOpen] = useState(false);
-    const [userToDelete, setUserToDelete] = useState<any | null>(null);
     const [submitStatus, setSubmitStatus] = useState<"loading" | "success" | "error" | null>(null);
     const [message, setMessage] = useState<string | null>(null);
     const [editUser, setEditUser] = useState<any | null>(null);
 
-    const requestDelete = (user: any) => {
-        setUserToDelete(user);
-        setConfirmOpen(true);
-    };
-
-    const confirmDelete = async (id: string) => {
-        setMessage(null);
-        setSubmitStatus("loading");
-        try {
-            if (!userToDelete) return;
-            await fetch(`/api/users/${id}`, {
-                method: "DELETE",
-            });
-            setMessage("User deleted successfully");
-            setSubmitStatus("success")
-            setUserToDelete(null);
-            reload();
-        } catch (err: any) {
-            setMessage(err.message || "Error");
-            setSubmitStatus("error");
-        }
-
-    };
-
-    const cancelDelete = () => {
-        setConfirmOpen(false);
-        setUserToDelete(null);
-    };
     const totalPages = total > 0 ? Math.ceil(total / limit) : 1;
     items.sort((a, b) => {
         const roleA = a.userRole;
@@ -115,12 +87,14 @@ export function UsersTable() {
                 </Link>
             </div>
             <div className='flex flex-col w-full h-full bg-(--secondary) shadow-xl rounded-xl p-5'>
-                <div className="flex justify-between items-center gap-5 mb-4">
+                <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
                     <SearchBar
                         placeholder="Search Users..."
                         onSearch={setSearch}
                         debounce
                     />
+                    <select aria-label="Account status" value={accountStatus} onChange={e=>setAccountStatus(e.target.value)} className="rounded-lg border bg-white p-2 text-sm"><option value="">All accounts</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
+                    <select aria-label="Payroll status" value={payrollStatus} onChange={e=>setPayrollStatus(e.target.value)} className="rounded-lg border bg-white p-2 text-sm"><option value="">All payroll statuses</option><option value="included">In payroll</option><option value="excluded">Excluded</option></select>
                     <RefreshButton onRefresh={() => { reload(); setSubmitStatus("loading"); }} />
                 </div>
                 <div className='flex-1 overflow-auto rounded-xl shadow-xl'>
@@ -131,8 +105,9 @@ export function UsersTable() {
                                 <th className="p-2">Username</th>
                                 <th className="p-2">Role</th>
                                 <th className="p-2">Location</th>
+                                <th className="p-2">Access</th>
+                                <th className="p-2">Payroll</th>
                                 <th className="p-2 text-right">Edit</th>
-                                <th className="p-2 text-right">Delete</th>
                             </tr>
                         </thead>
                         <tbody className="bg-white">
@@ -142,6 +117,8 @@ export function UsersTable() {
                                     <td className="p-2 whitespace-nowrap">{it.username.toLowerCase()}</td>
                                     <td className="p-2 capitalize whitespace-nowrap capitalize">{it.userRole.toLowerCase()}</td>
                                     <td className="p-2">{getLocationValue(it.location) || "Phoenix"}</td>
+                                    <td className="p-2 whitespace-nowrap"><span className={`rounded-full px-2 py-1 text-xs ${it.isActive===false?"bg-red-100 text-red-800":"bg-green-100 text-green-800"}`}>{it.isActive===false?"Inactive":"Active"}</span></td>
+                                    <td className="p-2 whitespace-nowrap"><span className={`rounded-full px-2 py-1 text-xs ${it.payrollEnabled===false?"bg-gray-100 text-gray-700":"bg-blue-100 text-blue-800"}`}>{it.payrollEnabled===false?"Excluded":"Included"}</span></td>
                                     <td className="p-2 text-right whitespace-nowrap">
                                         <button
                                             onClick={() => setEditUser(it)}
@@ -149,14 +126,6 @@ export function UsersTable() {
                                         >
                                             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="size-6">
                                                 <path strokeLinecap="round" strokeLinejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10" />
-                                            </svg>
-                                        </button>
-                                    </td>
-                                    <td className='p-2 text-right whitespace-nowrap'>
-                                        <button className='text-red-800 bg-red-400 p-2 rounded-xl cursor-pointer hover:bg-red-800 hover:text-white transition-all duration:300'
-                                            onClick={() => requestDelete(it)}>
-                                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="size-6">
-                                                <path strokeLinecap="round" strokeLinejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
                                             </svg>
                                         </button>
                                     </td>
@@ -201,19 +170,6 @@ export function UsersTable() {
                     onSaved={reload}
                 />
             )}
-            {confirmOpen &&
-                <ConfirmModal
-                    open={confirmOpen}
-                    title="Confirm User Deletion"
-                    data={userToDelete}
-                    sections={userConfirmConfig}
-                    onConfirm={() => {
-                        confirmDelete(userToDelete._id);
-                        setConfirmOpen(false);
-                    }}
-                    onBack={cancelDelete}
-                />
-            }
             {submitStatus && (
                 <SubmitResultModal
                     status={submitStatus}

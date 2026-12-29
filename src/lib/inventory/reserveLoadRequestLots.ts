@@ -27,13 +27,14 @@ export function reserveLoadRequestLots(
       const first = new Date(a.receivedAt ?? 0).getTime();
       const second = new Date(b.receivedAt ?? 0).getTime();
 
-      return first - second;
+      return first - second || String(a._id).localeCompare(String(b._id));
     }
   );
 
   let remaining = requestedQuantity;
 
   const allocations: LoadRequestLotAllocation[] = [];
+  const plan: {lot:any;reserved:number;qty:number}[]=[];
 
   for (const lot of lots) {
     if (remaining === 0) break;
@@ -67,8 +68,7 @@ export function reserveLoadRequestLots(
       availableQty
     );
 
-    lot.onRouteReservedQty =
-      reservedQty + qtyToReserve;
+    plan.push({lot,reserved:reservedQty,qty:qtyToReserve});
 
     allocations.push({
       lotId: lot._id,
@@ -89,5 +89,6 @@ export function reserveLoadRequestLots(
     );
   }
 
+  for(const {lot,reserved,qty} of plan){lot.onRouteReservedQty=reserved+qty;}
   return allocations;
 }

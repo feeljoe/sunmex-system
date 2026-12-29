@@ -194,14 +194,18 @@ export async function GET(req: Request) {
 
       Object.keys(matchStage).length ? { $match: matchStage } : null,
 
-      // Always sort by product name (brand grouping handled in frontend)
-      {
-        $sort: {
-          "brand.name": 1,
-          "product.name": 1,
-          _id: 1,
-        },
-      },
+      // Keep categories contiguous across pages; other inventory screens keep
+      // their existing brand/name order.
+      ...(catalogActiveOnly ? [
+        {$addFields:{
+          _catalogUncategorized:{$cond:[{$eq:[{$ifNull:["$productType._id",null]},null]},1,0]},
+          _catalogCategory:{$toLower:{$ifNull:["$productType.name",""]}},
+          _catalogBrand:{$toLower:{$ifNull:["$brand.name",""]}},
+          _catalogName:{$toLower:{$ifNull:["$product.name",""]}},
+        }},
+        {$sort:{_catalogUncategorized:1,_catalogCategory:1,"productType._id":1,_catalogBrand:1,_catalogName:1,_id:1}},
+        {$unset:["_catalogUncategorized","_catalogCategory","_catalogBrand","_catalogName"]},
+      ] : [{$sort:{"brand.name":1,"product.name":1,_id:1}}]),
 
       {
         $facet: {

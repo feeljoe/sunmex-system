@@ -1,10 +1,11 @@
+import { validateQuantity } from "@/lib/inventory/validateQuantity";
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import Route from "@/models/Route";
 import DirectSale from "@/models/DirectSale";
 import CounterDirectSale from "@/models/CounterDirectSales";
 import mongoose from "mongoose";
-import jwt from "jsonwebtoken";
+import { verifyActiveBearer } from "@/lib/accountAccess";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import CreditMemo from "@/models/CreditMemo";
@@ -20,10 +21,7 @@ async function getUser(req: Request) {
     const token = authHeader.split(" ")[1];
     try {
       // Decode the JWT. (Make sure this secret matches the one used in your login route)
-      const decoded = jwt.verify(
-        token, 
-        process.env.JWT_SECRET || process.env.NEXTAUTH_SECRET as string
-      ) as any;
+      const { claims: decoded } = await verifyActiveBearer(token, (process.env.JWT_SECRET || process.env.NEXTAUTH_SECRET)!);
 
       if (decoded && ["admin", "driver", "vendor"].includes(decoded.role)) {
         // Map _id to id if your JWT uses MongoDB's _id
@@ -46,7 +44,7 @@ async function getUser(req: Request) {
     throw new Error("Unauthorized");
   }
 
-  return user;
+  return {...user,userId:user.id};
 }
 
 // GET: Fetch Direct Sales for the mobile table
@@ -116,7 +114,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({ items: formattedSales, total });
   } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: err.message }, { status: err.message === "Unauthorized" ? 401 : 500 });
   }
 }
 
@@ -159,6 +157,7 @@ export async function POST(req: NextRequest) {
 
 
     const targetStatus = status || (signature ? "delivered" : "pending");
+    if(!["pending","delivered"].includes(targetStatus))throw new Error("Invalid initial sale status");
 
     let costMap: Record<string, number> = {};
     if(targetStatus === "delivered") {
@@ -176,6 +175,7 @@ export async function POST(req: NextRequest) {
     const failedItems: any[] = [];
 
     for (const p of products) {
+      p.quantity=validateQuantity(p.quantity,"Sale quantity",{allowZero:false});
       const item = route.inventory.find(
         (i: any) => i.product.toString() === p.productId
       );

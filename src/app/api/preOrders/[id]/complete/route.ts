@@ -13,6 +13,7 @@ import {
   normalizeInventoryLocation,
 } from "@/utils/inventoryResolver";
 import { allocateLotsForPicking } from "@/lib/inventory/allocateLots";
+import { validateInventoryLineSet } from "@/lib/inventory/completeLineSet";
 import { validateQuantity } from "@/lib/inventory/validateQuantity";
 
 export async function PATCH(
@@ -98,6 +99,7 @@ export async function PATCH(
     // This section returns BEFORE touching inventory.
     // =========================================================
 
+    validateInventoryLineSet(preorder.products,products,isPartial!==true);
     if (isPartial === true) {
       for (const update of products) {
         const inventoryId =
@@ -200,6 +202,8 @@ export async function PATCH(
       // CORRECT INVENTORY COLLECTION
       // =======================================================
 
+      if(line.inventoryModel && line.inventoryModel!==(isForeignInventory?"ForeignInventory":"ProductInventory"))
+        throw new Error("Inventory model does not match preorder warehouse");
       const inventory = await InventoryModel.findById(inventoryId)
         .populate({
           path: "product",
@@ -386,6 +390,7 @@ export async function PATCH(
 
     preorder.assembledAt = assembledAt;
     preorder.deliveryDate = getNextBusinessDay(assembledAt);
+    preorder.lotTrackingVersion = 1;
     preorder.status = "ready";
     preorder.updatedBy = new mongoose.Types.ObjectId(
       sessionUser.user.id

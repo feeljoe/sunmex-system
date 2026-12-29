@@ -1,3 +1,4 @@
+import { mobileAccountAllowed } from "@/lib/mobileAuth";
 import { NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import LoadRequest from "@/models/LoadRequest";
@@ -6,6 +7,7 @@ export async function GET(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  if(!await mobileAccountAllowed(req))return NextResponse.json({error:"Unauthorized"},{status:401});
   try {
     await connectToDatabase();
     const { id } = await params;
@@ -86,6 +88,7 @@ export async function PATCH(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  if(!await mobileAccountAllowed(req))return NextResponse.json({error:"Unauthorized"},{status:401});
   try {
     await connectToDatabase();
     

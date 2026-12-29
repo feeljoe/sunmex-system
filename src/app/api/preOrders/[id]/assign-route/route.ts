@@ -16,6 +16,7 @@ export async function PATCH(
 
     const session = await getServerSession(authOptions);
 
+    if(!session?.user?.id||session.user.role!=="admin")return NextResponse.json({error:"Forbidden"},{status:403});
     // validate route exists
     const route = await Route.findById(routeId);
     if (!route) return NextResponse.json({ error: "Route not found" }, { status: 404 });
@@ -28,6 +29,8 @@ export async function PATCH(
       );
     }
 
+    if(!["pending","assigned","ready"].includes(preorder.status))return NextResponse.json({error:"Closed preorders cannot be reassigned"},{status:409});
+    const previousStatus=preorder.status;
     const newStatus = preorder.status === "ready" ? preorder.status : "assigned";
 
     preorder.routeAssigned = route._id;
@@ -35,7 +38,8 @@ export async function PATCH(
     preorder.updatedBy = session?.user.id;
     preorder.updatedAt = new Date();
 
-    await preorder.save();
+    const updated=await PreOrder.updateOne({_id:preorder._id,status:previousStatus},{$set:{routeAssigned:preorder.routeAssigned,status:newStatus,updatedBy:preorder.updatedBy,updatedAt:preorder.updatedAt}});
+    if(updated.matchedCount!==1)return NextResponse.json({error:"Preorder status changed; refresh and retry"},{status:409});
 
     await preorder.populate("client");
     await preorder.populate({
@@ -48,6 +52,7 @@ export async function PATCH(
      const pendingCreditMemo = await CreditMemo.findOne({
         client: clientId, 
         status: "pending",
+        inventoryLocation:preorder.inventoryLocation,
      });
      if(pendingCreditMemo){
       pendingCreditMemo.routeAssigned = route._id;

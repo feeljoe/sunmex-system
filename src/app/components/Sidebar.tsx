@@ -16,6 +16,7 @@ import {
   isActiveRoute,
 } from "@/lib/navigation";
 
+import PersonaPortrait from "./PersonaPortrait";
 import type { SidebarProfile } from "@/types/sidebar";
 
 interface SidebarProps {
@@ -168,7 +169,9 @@ export default function Sidebar({
               text-(--quarteary)
             "
           >
-            {profile.avatar ? (
+            {profile.avatarMode === "personal" && profile.personalAvatar ? (
+              <PersonaPortrait persona={profile.personalAvatar} className="size-full" />
+            ) : profile.avatar ? (
               <img
                 src={profile.avatar.imageUrl}
                 alt=""

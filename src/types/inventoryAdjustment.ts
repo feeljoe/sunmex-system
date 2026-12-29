@@ -48,11 +48,23 @@ export interface AllocationSnapshot {
     allocations: AllocationReference[];
 }
 
+export const CURRENT_ADJUSTMENT_REASONS = {
+    physicalCount: "Physical count",
+    damagedProduct: "Damaged product",
+    productExpired: "Product expired",
+} as const;
+
+export type CurrentAdjustmentReason =
+    keyof typeof CURRENT_ADJUSTMENT_REASONS;
+
 export interface AdjustmentDraft {
     inventoryField: InventoryField;
     originalQuantity: number;
     requestedQuantity: number;
     requestReason: string;
+    requestReasonCode?: CurrentAdjustmentReason;
+    requestEvidenceImageUrl?: string;
+    requestExpirationDate?: string;
     inventorySnapshotAt: string;
     allocationSnapshot?: AllocationSnapshot;
     requestedReconciliationQuantity?: number;

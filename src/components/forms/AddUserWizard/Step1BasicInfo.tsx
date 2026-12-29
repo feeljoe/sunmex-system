@@ -22,6 +22,10 @@ export function Step1BasicInfo({ form, setForm }: any) {
                 <option key={ur} value={ur}>{ur.toUpperCase()}</option>
               ))}
             </select>
+            <div className="grid gap-2 rounded-xl bg-white p-3 text-sm">
+              <label className="flex items-center gap-2 font-bold"><input type="checkbox" checked={form.isActive!==false} onChange={e=>setForm((prev:any)=>({...prev,isActive:e.target.checked}))}/>Active account (can sign in)</label>
+              <label className="flex items-center gap-2 font-bold"><input type="checkbox" checked={form.payrollEnabled!==false} onChange={e=>setForm((prev:any)=>({...prev,payrollEnabled:e.target.checked}))}/>Include in payroll</label>
+            </div>
             <label className="text-center font-bold">Login Info</label>
             <div className="grid lg:grid-cols-2 gap-4">
               <input name="username" value={form.username} onChange={handleChange} className="peer bg-white p-3 rounded shadow-xl text-gray-700 h-15" placeholder="Username" required={true}/>

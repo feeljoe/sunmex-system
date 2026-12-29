@@ -1,3 +1,4 @@
+import { validateQuantity } from "@/lib/inventory/validateQuantity";
 import { connectToDatabase } from "@/lib/db";
 import DirectSale from "@/models/DirectSale";
 import { NextResponse } from "next/server";
@@ -66,6 +67,8 @@ export async function PATCH(
       throw new Error("Direct Sale not found");
     }
 
+    if (directSale.status==="cancelled"||directSale.paymentStatus==="paid"||directSale.payments?.length)throw new Error("Cancelled or paid sales cannot be edited");
+    if (!Array.isArray(products)||!products.length) throw new Error("Products are required");
     const route = await Route.findById(directSale.route).session(session);
     if (!route) {
       throw new Error("Original Route not found. Cannot adjust inventory.");
@@ -74,13 +77,14 @@ export async function PATCH(
     // 1. Map OLD quantities
     const oldQtyMap = new Map<string, number>();
     directSale.products.forEach((p: any) => {
-      oldQtyMap.set(p.product.toString(), p.quantity);
+      oldQtyMap.set(p.product.toString(), (oldQtyMap.get(p.product.toString())??0)+validateQuantity(p.quantity,"Original sale quantity"));
     });
 
     // 2. Map NEW quantities
     const newQtyMap = new Map<string, number>();
     products.forEach((p: any) => {
-      newQtyMap.set(p.product.toString(), p.quantity);
+      p.quantity=validateQuantity(p.quantity,"Sale quantity",{allowZero:false});
+      newQtyMap.set(p.product.toString(), (newQtyMap.get(p.product.toString())??0)+p.quantity);
     });
 
     const allIds = new Set([...oldQtyMap.keys(), ...newQtyMap.keys()]);

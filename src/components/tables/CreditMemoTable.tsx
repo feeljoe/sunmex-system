@@ -305,35 +305,7 @@ export function CreditMemosTable({ userRole, userId }: { userRole: string; userI
           <span>{Object.keys(activeFilters).length + Number(Boolean(vendorInput)) + Number(Boolean(routeInput))}{" "} filters active</span>
         </div>
         <div className="hidden lg:block">
-          {userRole === "admin" && (
-            <>
-              <p className="border-b border-(--quarteary) text-center text-xl font-bold mb-4">Filters</p>
-              <div className="flex w-full items-center gap-5 mb-5">
-                {/* VENDOR */}
-                <select
-                  value={vendorInput}
-                  onChange={(e) => setVendorInput(e.target.value)}
-                  className="p-2 rounded-xl bg-white h-10"
-                >
-                  <option value="">All Vendors</option>
-                  {vendors.map(v => <option key={v._id} value={v.user?._id}>{v.code} - {v.user?.firstName} {v.user?.lastName}</option>)}
-                </select>
-
-                {/* ROUTE */}
-                <select
-                  value={routeInput}
-                  onChange={(e) => {
-                    setRouteInput(e.target.value);
-                  }}
-                  className="p-2 rounded bg-white h-10"
-                >
-                  <option value="">All Routes</option>
-                  {routes.map(r => <option key={r._id} value={r._id}>{r.code} - {r.user?.firstName} {r.user?.lastName}</option>)}
-                </select>
-              </div>
-            </>
-          )}
-          <div className="flex justify-between mb-4 gap-5">
+          <div className="flex justify-between mb-2 gap-2">
             {userRole === "admin" && (
               <DateRangePicker
                 fromDate={fromDate}
@@ -352,96 +324,124 @@ export function CreditMemosTable({ userRole, userId }: { userRole: string; userI
             }} />
           </div>
           {userRole === "admin" && (
-            <div className="flex flex-wrap gap-2 mb-3">
+            <div className="flex gap-2">
+              <div className="flex items-center gap-2 mb-2">
+                {/* VENDOR */}
+                <div className="p-2 rounded-3xl bg-white h-10">
+                  <select
+                    value={vendorInput}
+                    onChange={(e) => setVendorInput(e.target.value)}
+                    className="w-full h-full"
+                  >
+                    <option value="">All Vendors</option>
+                    {vendors.map(v => <option key={v._id} value={v.user?._id}>{v.code} - {v.user?.firstName} {v.user?.lastName}</option>)}
+                  </select>
+                </div>
+                {/* ROUTE */}
+                <div className="p-2 rounded-3xl bg-white h-10">
+                <select
+                  value={routeInput}
+                  onChange={(e) => {
+                    setRouteInput(e.target.value);
+                  }}
+                  className="w-full h-full"
+                >
+                  <option value="">All Routes</option>
+                  {routes.map(r => <option key={r._id} value={r._id}>{r.code} - {r.user?.firstName} {r.user?.lastName}</option>)}
+                </select>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2 mb-2">
 
-              {filterOptions.map((f) => {
-                const isActive = f.key === "total" || f.key === "subtotal"
-                  ? !!activeFilters[f.key]
-                  : activeFilters[f.key] === f.value;
-                const isInputActive = activeInput === f.key;
+                {filterOptions.map((f) => {
+                  const isActive = f.key === "total" || f.key === "subtotal"
+                    ? !!activeFilters[f.key]
+                    : activeFilters[f.key] === f.value;
+                  const isInputActive = activeInput === f.key;
 
-                if (f.key === "total" || f.key === "subtotal") {
-                  return (
-                    <div key={f.key} className="flex items-center gap-2">
-                      {!isInputActive ? (
-                        <button
-                          onClick={() => {
-                            if (isActive) {
-                              setActiveFilters((previous) => ({
-                                ...previous,
-                                [f.key]: tempValue,
-                              }));
-                              setPage(1);
-                            } else {
-                              setActiveInput(f.key);
-                              setTempValue("");
-                            }
-                          }}
-                          className={`
-                      px-2 py-1 rounded-xl shadow-xl transition-all duration:300
-                      ${isActive ? "bg-(--tertiary) text-white" : "bg-white hover:bg-gray-100"}
-                    `}
-                        >
-                          {isActive ? `${f.label}:${activeFilters[f.key]}` : f.label}
-                        </button>
-                      ) : (
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            step="0.01"
-                            value={tempValue}
-                            onChange={(e) => setTempValue(e.target.value)}
-                            className="px-2 py-1 rounded-xl bg-white shadow-xl w-24"
-                            placeholder="value"
-                            autoFocus
-                          />
+                  if (f.key === "total" || f.key === "subtotal") {
+                    return (
+                      <div key={f.key} className="flex overflow-auto items-center gap-2">
+                        {!isInputActive ? (
                           <button
                             onClick={() => {
-                              if (tempValue) {
-                                setActiveFilters((previous) => {
-                                  const next = { ...previous };
-                                  delete next[f.key];
-                                  return next;
-                                });
+                              if (isActive) {
+                                setActiveFilters((previous) => ({
+                                  ...previous,
+                                  [f.key]: tempValue,
+                                }));
                                 setPage(1);
+                              } else {
+                                setActiveInput(f.key);
+                                setTempValue("");
                               }
                             }}
-                            className="px-2 py-1 rounded-xl bg-blue-500 text-white cursor-pointer"
+                            className={`
+                      py-2 px-3 rounded-3xl shadow-xl transition-all duration:300
+                      ${isActive ? "bg-(--tertiary) text-white" : "bg-white hover:bg-gray-100"}
+                    `}
                           >
-                            OK
+                            {isActive ? `${f.label}:${activeFilters[f.key]}` : f.label}
                           </button>
-                          <button
-                            onClick={() => {
-                              setActiveInput(null);
-                              setTempValue("");
-                            }}
-                            className="px-2 py-1 rounded-xl bg-gray-300 text-black cursor-pointer"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      )}
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              step="0.01"
+                              value={tempValue}
+                              onChange={(e) => setTempValue(e.target.value)}
+                              className="px-2 py-1 rounded-xl bg-white shadow-xl w-24"
+                              placeholder="value"
+                              autoFocus
+                            />
+                            <button
+                              onClick={() => {
+                                if (tempValue) {
+                                  setActiveFilters((previous) => {
+                                    const next = { ...previous };
+                                    delete next[f.key];
+                                    return next;
+                                  });
+                                  setPage(1);
+                                }
+                              }}
+                              className="px-2 py-1 rounded-xl bg-blue-500 text-white cursor-pointer"
+                            >
+                              OK
+                            </button>
+                            <button
+                              onClick={() => {
+                                setActiveInput(null);
+                                setTempValue("");
+                              }}
+                              className="px-2 py-1 rounded-xl bg-gray-300 text-black cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
 
-                    </div>
-                  );
-                }
-                return (
-                  <button
-                    key={f.label}
-                    onClick={() => toggleFilters(f.key, f.value)}
-                    className={`
-                px-2 py-1 rounded-xl shadow-xl transition-all duration-200
+                      </div>
+                    );
+                  }
+                  return (
+                    <button
+                      key={f.label}
+                      onClick={() => toggleFilters(f.key, f.value)}
+                      className={`
+                py-2 px-3 rounded-3xl shadow-xl transition-all duration-200
 
                 ${isActive
-                        ? "bg-(--tertiary) text-white"
-                        : "bg-white hover:bg-gray-100"}
+                          ? "bg-(--tertiary) text-white"
+                          : "bg-white hover:bg-gray-100"}
               `}
-                  >
-                    {f.label}</button>
-                );
-              })}
+                    >
+                      {f.label}</button>
+                  );
+                })}
 
+              </div>
             </div>
           )}
         </div>

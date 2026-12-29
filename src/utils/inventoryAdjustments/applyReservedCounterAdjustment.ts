@@ -13,11 +13,13 @@ import {
 import {
   InventoryAdjustmentError,
   assertReconciliationAvailable,
+  assertWholeQuantity,
   validateApprovedReconciliation,
 } from "./validation";
 
 import {
   getInventoryAllocationSnapshot,
+  type PreloadedAllocationData,
 } from "./getInventoryAllocationSnapshot";
 
 import {
@@ -34,14 +36,18 @@ interface Params {
   approvedDifference: number;
 
   session: ClientSession;
+  preloaded?: PreloadedAllocationData;
+  allowRebase?: boolean;
 }
 
-export async function applyReservedCounterAdjustment({
+export async function prepareReservedCounterAdjustment({
   inventoryId,
   inventoryLocation,
   inventoryField,
   approvedDifference,
   session,
+  preloaded,
+  allowRebase = false,
 }: Params) {
 
   if (!session.inTransaction()) {
@@ -59,65 +65,52 @@ export async function applyReservedCounterAdjustment({
       inventoryLocation,
       inventoryField,
       session,
+      preloaded,
     });
 
-  // 2. Verify that the calculation is complete.
-
-  assertReconciliationAvailable(snapshot);
-
-  // 3. Verify the authorized reduction still
-  // matches the exact current discrepancy.
-
-  const reconciliation =
-    validateApprovedReconciliation({
-      inventoryField,
-
-      currentQuantity:
-        snapshot.inventoryQuantity,
-
-      locatedQuantity:
-        snapshot.allocatedQuantity,
-
-      approvedDifference,
-    });
-
-  const InventoryModel =
-    getInventoryModel(inventoryLocation);
-
-  // 4. Apply the counter correction using
-  // an exact balance condition.
-
-  const result = await InventoryModel.updateOne(
-    {
-      _id: inventoryId,
-
-      ...getInventoryQuery(inventoryLocation),
-
-      [inventoryField]:
-        reconciliation.currentQuantity,
-    },
-    {
-      $inc: {
-        [inventoryField]:
-          reconciliation.approvedDifference,
-      },
-    },
-    {
-      session,
-    }
-  );
-
-  if (
-    result.matchedCount !== 1 ||
-    result.modifiedCount !== 1
-  ) {
-    throw new InventoryAdjustmentError(
-      "Inventory changed during reconciliation",
-      409
-    );
+  // Never authorize changes from an incomplete allocation calculation.
+  // Ordinary movements may change the recorded balance or the excess since request.
+  if (!snapshot.calculationComplete) throw new InventoryAdjustmentError("Allocation verification is incomplete", 409);
+  assertWholeQuantity(snapshot.inventoryQuantity, "Recorded inventory quantity");
+  assertWholeQuantity(snapshot.allocatedQuantity, "Allocated inventory quantity");
+  if (!Number.isSafeInteger(approvedDifference) || approvedDifference >= 0) {
+    throw new InventoryAdjustmentError("Invalid requested reserved reduction", 409);
   }
 
-  return {
+  let reconciliation;
+  if (allowRebase) {
+    const excess = Math.max(0, snapshot.inventoryQuantity - snapshot.allocatedQuantity);
+    if (excess > 0) assertReconciliationAvailable(snapshot);
+    // A manager authorizes at most the originally requested reduction.
+    // If the excess shrank or went away, apply less or record a no-op.
+    const actual = -Math.min(-approvedDifference, excess);
+    reconciliation = {
+      currentQuantity: snapshot.inventoryQuantity,
+      resultingQuantity: snapshot.inventoryQuantity + actual,
+      approvedDifference: actual || 0,
+    };
+  } else {
+    assertReconciliationAvailable(snapshot);
+    reconciliation = validateApprovedReconciliation({
+      inventoryField,
+      currentQuantity: snapshot.inventoryQuantity,
+      locatedQuantity: snapshot.allocatedQuantity,
+      approvedDifference,
+    });
+  }
+
+  // Build an exact-balance update. The caller must apply it in the same
+  // transaction and check every matched/modified result before committing.
+  const filter = {
+    _id: inventoryId,
+    ...getInventoryQuery(inventoryLocation),
+    [inventoryField]: reconciliation.currentQuantity,
+  };
+  const update = {
+    $inc: { [inventoryField]: reconciliation.approvedDifference },
+  };
+
+  const applied = {
     inventoryBeforeAdjustment:
       reconciliation.currentQuantity,
 
@@ -134,4 +127,17 @@ export async function applyReservedCounterAdjustment({
 
     actualCostImpact: null,
   };
+  return { filter, update, applied };
+}
+
+// Preserve the existing single-line API for other code paths.
+export async function applyReservedCounterAdjustment(params: Params) {
+  const { filter, update, applied } = await prepareReservedCounterAdjustment(params);
+  if (!applied.approvedDifference) return applied;
+  const InventoryModel = getInventoryModel(params.inventoryLocation);
+  const result = await InventoryModel.updateOne(filter, update, { session: params.session });
+  if (result.matchedCount !== 1 || result.modifiedCount !== 1) {
+    throw new InventoryAdjustmentError("Inventory changed during reconciliation", 409);
+  }
+  return applied;
 }

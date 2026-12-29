@@ -3,12 +3,18 @@ import { connectToDatabase } from "@/lib/db";
 import CreditMemo from "@/models/CreditMemo";
 import mongoose from "mongoose";
 import { getInventoryModel, normalizeInventoryLocation } from "@/utils/inventoryResolver";
+import {getServerSession} from "next-auth";
+import {authOptions} from "@/lib/auth";
+import {creditMemoUsesWarehouse} from "@/lib/inventory/creditMemoMovement";
+import Route from "@/models/Route";
 import { validateQuantity } from "@/lib/inventory/validateQuantity";
 
 export async function PATCH(
   req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const actor=await getServerSession(authOptions);
+  if(!actor?.user?.id||!["admin","vendor"].includes(actor.user.role))return NextResponse.json({error:"Forbidden"},{status:403});
   await connectToDatabase();
 
   const { id } = await context.params;
@@ -22,7 +28,8 @@ export async function PATCH(
   }
 
   const body = await req.json();
-  const { action, cancelReason, cancelledBy } = body;
+  const { action, cancelReason } = body;
+  const cancelledBy=actor.user.id;
 
   // ✅ Validate action
   if (action !== "cancel") {
@@ -56,6 +63,9 @@ export async function PATCH(
     }
 
     const wasReceived = creditMemo.status === "received";
+    if(actor.user.role!=="admin"&&(wasReceived||String(creditMemo.createdBy)!==actor.user.id))throw new Error("Only administrators can cancel a received memo");
+    const route=creditMemo.routeAssigned?await Route.findById(creditMemo.routeAssigned).select("type").session(session).lean():null;
+    if(wasReceived&&(!creditMemoUsesWarehouse(creditMemo)||(!creditMemo.inventoryMovementScope&&route?.type==="vendor")))throw new Error("Route-stock credits require a separate reversal");
 
     // ✅ Prevent double cancellation
     if (creditMemo.status === "cancelled") {

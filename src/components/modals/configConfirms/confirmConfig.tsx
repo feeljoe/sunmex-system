@@ -57,6 +57,8 @@ export const userConfirmConfig = [
             { label: "Last Name", key: "lastName" },
             { label: "Role", key: "userRole" },
             { label: "Username", key: "username" },
+            { label: "Account access", key: "isActive", format: (v: boolean | undefined) => v === false ? "Inactive" : "Active" },
+            { label: "Payroll", key: "payrollEnabled", format: (v: boolean | undefined) => v === false ? "Excluded" : "Included" },
         ],
     },
     {

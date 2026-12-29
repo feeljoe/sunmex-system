@@ -1,9 +1,11 @@
+import { validateQuantity } from "@/lib/inventory/validateQuantity";
+import { mobileAccountAllowed } from "@/lib/mobileAuth";
 import { NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import DirectSale from "@/models/DirectSale";
 import Route from "@/models/Route";
 import mongoose from "mongoose";
-import jwt from "jsonwebtoken";
+import { verifyActiveBearer } from "@/lib/accountAccess";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import CreditMemo from "@/models/CreditMemo";
@@ -20,10 +22,7 @@ async function getUser(req: Request) {
     const token = authHeader.split(" ")[1];
     try {
       // Decode the JWT. (Make sure this secret matches the one used in your login route)
-      const decoded = jwt.verify(
-        token, 
-        process.env.JWT_SECRET || process.env.NEXTAUTH_SECRET as string
-      ) as any;
+      const { claims: decoded } = await verifyActiveBearer(token, (process.env.JWT_SECRET || process.env.NEXTAUTH_SECRET)!);
 
       if (decoded && ["admin", "driver", "vendor"].includes(decoded.role)) {
         // Map _id to id if your JWT uses MongoDB's _id
@@ -46,11 +45,12 @@ async function getUser(req: Request) {
     throw new Error("Unauthorized");
   }
 
-  return user;
+  return {...user,userId:user.id};
 }
 
 // GET: Fetch Single Sale
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  if(!await mobileAccountAllowed(req))return NextResponse.json({error:"Unauthorized"},{status:401});
   try {
     await connectToDatabase();
     const { id } = await params;
@@ -72,7 +72,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     };
     return NextResponse.json(payload);
   } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: err.message }, { status: err.message === "Unauthorized" ? 401 : 500 });
   }
 }
 
@@ -113,6 +113,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   
       const existingSale = await DirectSale.findById(id).session(session);
       if (!existingSale) throw new Error("Sale not found");
+      if(existingSale.status==="cancelled")throw new Error("Cancelled sale cannot be reopened");
+      if(status && status!==existingSale.status && !(existingSale.status==="pending"&&status==="delivered"))throw new Error("Invalid sale status transition");
+      if(products && (existingSale.paymentStatus==="paid"||existingSale.payments?.length))throw new Error("Paid sales cannot be edited");
   
       // --- SCENARIO 1: INVENTORY & PRODUCT EDIT ---
       // Only run this heavy math if the mobile app actually sent an updated products array!
@@ -123,7 +126,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         // 1. REVERT: Add the old items back to the truck's inventory
         for (const oldItem of existingSale.products) {
           const routeItem = route.inventory.find((i: any) => i.product.toString() === oldItem.product.toString());
-          if (routeItem) routeItem.quantity += oldItem.quantity;
+          const original=validateQuantity(oldItem.quantity,"Original sale quantity");
+          if (routeItem) routeItem.quantity += original;
+          else route.inventory.push({product:oldItem.product,quantity:original});
         }
   
         // 2. DEDUCT: Apply the new items and check limits
@@ -131,6 +136,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         const failedItems: any[] = [];
   
         for (const newItem of products) {
+          newItem.quantity=validateQuantity(newItem.quantity,"Sale quantity",{allowZero:false});
           const routeItem = route.inventory.find((i: any) => i.product.toString() === newItem.productId.toString());
   
           if (!routeItem || routeItem.quantity < newItem.quantity) {
@@ -240,7 +246,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     } catch (err: any) {
       await session.abortTransaction();
       if (err.type === "INVENTORY_ERROR") return NextResponse.json({ error: "Insufficient truck stock", details: err.details }, { status: 400 });
-      return NextResponse.json({ error: err.message }, { status: 500 });
+      return NextResponse.json({ error: err.message }, { status: err.message === "Unauthorized" ? 401 : 500 });
     } finally {
       session.endSession();
     }

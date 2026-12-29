@@ -7,12 +7,12 @@ import "@/models/Brand";
 import { getInventoryModel, getInventoryModelName, getInventoryQuery } from "@/utils/inventoryResolver";
 import { getInventoryAdjustmentUser, resolveAdjustmentLocation } from "@/utils/inventoryAdjustments/auth";
 import { assertInventoryField, assertWholeQuantity, validateRequestedAdjustment, assertReconciliationRequestAvailable, InventoryAdjustmentError } from "@/utils/inventoryAdjustments/validation";
+import { loadAllocationInputs } from "@/utils/inventoryAdjustments/loadAllocationInputs";
 import { getInventoryAllocationSnapshot } from "@/utils/inventoryAdjustments/getInventoryAllocationSnapshot";
 import { toAllocationSnapshot } from "@/utils/inventoryAdjustments/toAllocationSnapshot";
 import { getHistoricalCandidates } from "@/utils/inventoryAdjustments/historicalDocuments";
-import { isReservedInventoryField } from "@/types/inventoryAdjustment";
+import { CURRENT_ADJUSTMENT_REASONS, isReservedInventoryField, type CurrentAdjustmentReason, type InventoryField } from "@/types/inventoryAdjustment";
 
-const MAX_PRODUCTS = 200;
 const statuses = ["pending", "approved", "partiallyApproved", "rejected", "cancelled"];
 function fail(message: string, status = 400): never { throw new InventoryAdjustmentError(message, status); }
 function errorResponse(error: unknown) {
@@ -26,11 +26,75 @@ function notes(value: unknown, label: string, required = false) {
   return value.trim();
 }
 
+function getRequestEvidence(line: any, field: InventoryField, original: number, requested: number) {
+  if (isReservedInventoryField(field)) {
+    return {
+      requestReason: requested === original
+        ? "Review historical document closures"
+        : "Unallocated reserved inventory",
+    };
+  }
+  if (field !== "currentInventory") {
+    // Existing inactive-inventory workflow remains unchanged.
+    return { requestReason: notes(line.requestReason, "adjustment reason", true) };
+  }
+
+  const code = line.requestReasonCode as CurrentAdjustmentReason;
+  if (typeof code !== "string" || !Object.prototype.hasOwnProperty.call(CURRENT_ADJUSTMENT_REASONS, code)) {
+    fail("Select a valid current-inventory adjustment reason");
+  }
+
+  if (code !== "physicalCount" && requested >= original) {
+    fail("Damaged or expired products must decrease current inventory");
+  }
+
+  if (code === "damagedProduct") {
+    const value = line.requestEvidenceImageUrl;
+    if (typeof value !== "string" || value.length > 2048) {
+      fail("A damaged-product picture is required");
+    }
+    let url: URL;
+    try { url = new URL(value); } catch { return fail("Invalid damaged-product picture"); }
+    const cloud = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME;
+    if (!cloud || url.protocol !== "https:" || url.hostname !== "res.cloudinary.com"
+      || url.port || url.username || url.password
+      || !url.pathname.startsWith(`/${cloud}/image/upload/`)) {
+      fail("Use an image uploaded to the company's Cloudinary account");
+    }
+    return {
+      requestReasonCode: code,
+      requestReason: CURRENT_ADJUSTMENT_REASONS[code],
+      requestEvidenceImageUrl: value,
+    };
+  }
+
+  if (code === "productExpired") {
+    const value = line.requestExpirationDate;
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      fail("Enter the product expiration date");
+    }
+    const date = new Date(`${value}T00:00:00Z`);
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+      fail("Enter a valid expiration date");
+    }
+    return {
+      requestReasonCode: code,
+      requestReason: CURRENT_ADJUSTMENT_REASONS[code],
+      requestExpirationDate: value,
+    };
+  }
+
+  return {
+    requestReasonCode: code,
+    requestReason: CURRENT_ADJUSTMENT_REASONS[code],
+  };
+}
+
 export async function POST(req: Request) {
   try {
     const user = await getInventoryAdjustmentUser();
     const body = await req.json().catch(() => null);
-    if (!body || !Array.isArray(body.products) || body.products.length < 1 || body.products.length > MAX_PRODUCTS) fail(`Select between 1 and ${MAX_PRODUCTS} changed products`);
+    if (!body || !Array.isArray(body.products) || body.products.length < 1) fail("Select at least one changed product");
     const location = resolveAdjustmentLocation(user, body.inventoryLocation);
     // The existing search API is scoped to the user's warehouse.
     if (location !== user.inventoryLocation) fail("Submit requests from your assigned warehouse", 403);
@@ -55,8 +119,12 @@ export async function POST(req: Request) {
         assertWholeQuantity(requested, "Requested quantity");
         if (original === requested && !isReservedInventoryField(field)) fail("Unchanged quantities must not be submitted");
         if (typeof line.inventorySnapshotAt !== "string" || !Number.isFinite(Date.parse(line.inventorySnapshotAt))) fail("Invalid inventory snapshot");
-        return { field, original, requested, historicalQuantity: line.requestedReconciliationQuantity, snapshotAt: new Date(line.inventorySnapshotAt), reason: notes(line.requestReason, "adjustment reason", true) };
+        return { field, original, requested, historicalQuantity: line.requestedReconciliationQuantity, snapshotAt: new Date(line.inventorySnapshotAt), evidence: getRequestEvidence(line, field, original, requested) };
       });
+      const hasPhysical = adjustments.some((line: any) => !isReservedInventoryField(line.field));
+      if (hasPhysical && adjustments.length > 1) {
+        fail("Submit physical and other adjustments for the same product separately");
+      }
       return { inventoryId, adjustments };
     });
     const session = await mongoose.startSession();
@@ -65,23 +133,51 @@ export async function POST(req: Request) {
       await session.withTransaction(async () => {
         const InventoryModel = getInventoryModel(location);
         const products: any[] = [];
+        const pendingRequests: any[] = await InventoryAdjustment.find({
+          inventoryLocation: location,
+          status: "pending",
+          "products.productInventory": { $in: input.map((entry: any) => entry.inventoryId) },
+        }).select("products.productInventory products.adjustments.inventoryField products.adjustments.lineStatus").session(session).lean();
+        const pendingFields = new Set<string>();
+        for (const request of pendingRequests) {
+          for (const product of request.products ?? []) {
+            for (const line of product.adjustments ?? []) {
+              if (line.lineStatus !== "approved" && line.lineStatus !== "rejected") {
+                pendingFields.add(`${product.productInventory}:${line.inventoryField}`);
+              }
+            }
+          }
+        }
+        // Load the inventory and source documents once inside this transaction.
+        const inventories: any[] = await InventoryModel.find({
+          _id: { $in: input.map((entry: any) => entry.inventoryId) },
+          ...getInventoryQuery(location),
+        }).populate({ path: "product", select: "name brand sku upc vendorSku unitCost weight unit caseSize", populate: { path: "brand", select: "name" } }).session(session).lean();
+        const byId = new Map(inventories.map(inventory => [String(inventory._id), inventory]));
+        const reservedIds = new Set(input.filter((entry: any) => entry.adjustments.some((line: any) => isReservedInventoryField(line.field))).map((entry: any) => entry.inventoryId));
+        const rawInventories = inventories.filter(inventory => reservedIds.has(String(inventory._id)) && inventory.product?._id)
+          .map(inventory => ({ ...inventory, product: inventory.product._id }));
+        const getInputs = rawInventories.length ? await loadAllocationInputs(location, rawInventories, session) : null;
         for (const entry of input) {
-          const inventory: any = await InventoryModel.findOne({ _id: entry.inventoryId, ...getInventoryQuery(location) }).populate({ path: "product", select: "name brand sku upc vendorSku unitCost weight unit caseSize", populate: { path: "brand", select: "name" } }).session(session).lean();
+          const inventory: any = byId.get(entry.inventoryId);
           if (!inventory || !inventory.product) fail("Inventory record or product not found", 404);
           const p = inventory.product;
           const adjustments: any[] = [];
           for (const line of entry.adjustments) {
+            if (pendingFields.has(`${entry.inventoryId}:${line.field}`)) {
+              fail(`${p.sku}: an adjustment for this inventory field is already pending`, 409);
+            }
             const actual = inventory[line.field] ?? 0;
             assertWholeQuantity(actual, `${p.sku}: recorded quantity`);
             if (actual !== line.original || !inventory.updatedAt || new Date(inventory.updatedAt).getTime() !== line.snapshotAt.getTime()) fail(`${p.sku}: inventory changed. Refresh the product and recount before submitting.`, 409);
             let snapshot = null;
             if (isReservedInventoryField(line.field)) {
-              const raw = await getInventoryAllocationSnapshot({ inventoryId: entry.inventoryId, inventoryLocation: location, inventoryField: line.field, session });
+              const raw = await getInventoryAllocationSnapshot({ inventoryId: entry.inventoryId, inventoryLocation: location, inventoryField: line.field, session, preloaded: getInputs!({ ...inventory, product: p._id }) });
               if (raw.inventoryQuantity !== actual) fail(`${p.sku}: allocation balance changed`, 409);
               if (raw.difference < 0 && line.requested === actual) {
                 if (!raw.historicalReconciliationAvailable || line.historicalQuantity !== -raw.difference) fail("Historical discrepancy changed or insufficient candidates", 409);
                 const historicalDocuments = await getHistoricalCandidates(raw, session);
-                adjustments.push({ inventoryField: line.field, adjustmentType: "historicalDocumentReconciliation", originalQuantity: actual, requestedQuantity: actual, requestedDifference: 0, requestedReconciliationQuantity: -raw.difference, inventorySnapshotAt: inventory.updatedAt, requestReason: line.reason, requestAllocationSnapshot: toAllocationSnapshot(raw), historicalDocuments });
+                adjustments.push({ inventoryField: line.field, adjustmentType: "historicalDocumentReconciliation", originalQuantity: actual, requestedQuantity: actual, requestedDifference: 0, requestedReconciliationQuantity: -raw.difference, inventorySnapshotAt: inventory.updatedAt, ...line.evidence, requestAllocationSnapshot: toAllocationSnapshot(raw), historicalDocuments });
                 continue;
               }
               assertReconciliationRequestAvailable(raw);
@@ -89,7 +185,7 @@ export async function POST(req: Request) {
               snapshot = toAllocationSnapshot(raw);
             }
             const validated = validateRequestedAdjustment({ inventoryField: line.field, originalQuantity: actual, requestedQuantity: line.requested, locatedQuantity: snapshot?.locatedQuantity });
-            adjustments.push({ inventoryField: line.field, ...validated, originalQuantity: actual, requestedQuantity: line.requested, inventorySnapshotAt: inventory.updatedAt, requestReason: line.reason, requestAllocationSnapshot: snapshot });
+            adjustments.push({ inventoryField: line.field, ...validated, originalQuantity: actual, requestedQuantity: line.requested, inventorySnapshotAt: inventory.updatedAt, ...line.evidence, requestAllocationSnapshot: snapshot });
           }
           products.push({ product: p._id, productInventory: inventory._id, inventoryModel: getInventoryModelName(location), productSnapshot: { name: p.name, brand: p.brand?.name, sku: p.sku, upc: p.upc, vendorSku: p.vendorSku, unitCost: p.unitCost, weight: p.weight, unit: p.unit, caseSize: p.caseSize }, adjustments });
         }

@@ -1,14 +1,21 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { INVENTORY_FIELDS, INVENTORY_FIELD_LABELS, isReservedInventoryField, type InventoryField, type InventorySearchItem } from "@/types/inventoryAdjustment";
+import { SingleDatePicker } from "@/components/ui/SingleDatePicker";
+import { uploadImageToCloudinary } from "@/components/ui/uploadToCloudinary";
+import { CURRENT_ADJUSTMENT_REASONS, type CurrentAdjustmentReason, INVENTORY_FIELDS, INVENTORY_FIELD_LABELS, isReservedInventoryField, type InventoryField, type InventorySearchItem } from "@/types/inventoryAdjustment";
 
 type Props = { inventoryLocation: string; onClose: () => void; onSuccess: (result: { id: string; number: string }) => void };
 type Brand = { _id: string; name: string };
 type Snapshot = { inventoryQuantity: number; allocatedQuantity: number; difference: number; calculationComplete: boolean; reconciliationAllowed: boolean; inventorySnapshotAt: string; historicalReconciliationAvailable?: boolean };
-type Edit = { count: string; reason: string };
+type Edit = {
+  count: string;
+  reason: string;
+  reasonCode?: CurrentAdjustmentReason;
+  evidenceFile?: File;
+  expirationDate?: string;
+};
 type Row = { item: InventorySearchItem; edits: Partial<Record<InventoryField, Edit>>; snapshots: Partial<Record<InventoryField, Snapshot>>; issues: Partial<Record<InventoryField, string>> };
-const MAX_PRODUCTS = 200;
 const inputClass = "min-h-10 w-full rounded-xl bg-white px-2 py-1 text-sm outline-none focus:ring-2 focus:ring-blue-400";
 const buttonClass = "min-h-10 rounded-xl bg-blue-300 p-2 text-xs font-bold text-blue-800 hover:bg-blue-200 disabled:opacity-50";
 const isCount = (v: string) => /^\d+$/.test(v) && Number.isSafeInteger(Number(v));
@@ -19,6 +26,22 @@ function canRequestReconciliation(snapshot?: Snapshot): boolean {
     && Number.isSafeInteger(snapshot.difference) && (snapshot.difference > 0 || (snapshot.difference < 0 && snapshot.historicalReconciliationAvailable === true))
     && snapshot.inventoryQuantity - snapshot.allocatedQuantity === snapshot.difference
   );
+}
+// Populate only positive reserved discrepancies; never change physical counts
+// or automatically request historical document closures.
+function selectPositiveDiscrepancies(row: Row): Row {
+  if (row.edits.currentInventory || row.edits.inactiveInventory) return row;
+  const edits = { ...row.edits };
+  for (const field of INVENTORY_FIELDS) {
+    if (!isReservedInventoryField(field) || edits[field]) continue;
+    const snapshot = row.snapshots[field];
+    if (snapshot && snapshot.difference > 0 &&
+        canRequestReconciliation(snapshot) && snapshot.inventoryQuantity === row.item[field] &&
+        new Date(snapshot.inventorySnapshotAt).getTime() === new Date(row.item.updatedAt).getTime()) {
+      edits[field] = { count: String(snapshot.allocatedQuantity), reason: "Unallocated reserved inventory" };
+    }
+  }
+  return { ...row, edits };
 }
 const signed = (n: number) => `${n > 0 ? "+" : ""}${n}`;
 async function json(url: string, init?: RequestInit) {
@@ -39,6 +62,11 @@ export default function RequestInventoryAdjustmentModal({ inventoryLocation, onC
   const [searchError, setSearchError] = useState("");
   const [addingBrand, setAddingBrand] = useState("");
   const [rows, setRows] = useState<Row[]>([]);
+  const [loadingDetected, setLoadingDetected] = useState(true);
+  const [detectionError, setDetectionError] = useState("");
+  const [detectionSummary, setDetectionSummary] = useState({ pendingFields: 0, failedChecks: 0, warnings: [] as { sku: string; inventoryField?: string; message: string }[] });
+  const [jumpTarget, setJumpTarget] = useState<{ id: string } | null>(null);
+  const uploadedUrls = useRef(new WeakMap<File, string>());
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [checking, setChecking] = useState<string>("");
   const [requestNotes, setRequestNotes] = useState("");
@@ -57,7 +85,7 @@ export default function RequestInventoryAdjustmentModal({ inventoryLocation, onC
     mounted.current = true;
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const escape = (e: KeyboardEvent) => { if (e.key === "Escape" && !submitLock.current && !brandLock.current && !allocationLock.current) { if (inputRef.current === document.activeElement && inputRef?.current?.value) { setSearch(""); return; } closeRef.current(); } };
+    const escape = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector('[role="dialog"][aria-label="Product expiration date"]') && !submitLock.current && !brandLock.current && !allocationLock.current) { if (inputRef.current === document.activeElement && inputRef?.current?.value) { setSearch(""); return; } closeRef.current(); } };
     document.addEventListener("keydown", escape);
     return () => { mounted.current = false; document.body.style.overflow = previous; document.removeEventListener("keydown", escape); };
   }, []);
@@ -84,8 +112,63 @@ export default function RequestInventoryAdjustmentModal({ inventoryLocation, onC
     return () => { clearTimeout(timer); controller.abort(); };
   }, [search, searchPage, inventoryLocation]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoadingDetected(true);
+    setDetectionError("");
+    setDetectionSummary({ pendingFields: 0, failedChecks: 0, warnings: [] });
+    void (async () => {
+      try {
+        const data = await json(`/api/inventory-adjustments/discrepancies?${new URLSearchParams({ inventoryLocation })}`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (data.inventoryLocation !== inventoryLocation || !Array.isArray(data.items)) throw new Error("Invalid discrepancy scan response");
+        setDetectionSummary({ pendingFields: data.pendingFields ?? 0, failedChecks: data.failedChecks ?? 0, warnings: data.warnings ?? [] });
+        setConfirm(false);
+        setRows(old => {
+          const next = new Map(old.map(row => [row.item._id, row]));
+          for (const suggestion of data.items as { item: InventorySearchItem; snapshots: Row["snapshots"] }[]) {
+            const existing = next.get(suggestion.item._id);
+            if (!existing) {
+              next.set(suggestion.item._id, selectPositiveDiscrepancies({ item: suggestion.item, snapshots: suggestion.snapshots, edits: {}, issues: {} }));
+            } else if (existing.item.updatedAt === suggestion.item.updatedAt) {
+              // Keep any manual edits/checks the user performed while loading.
+              next.set(existing.item._id, selectPositiveDiscrepancies({
+                ...existing, snapshots: { ...suggestion.snapshots, ...existing.snapshots },
+              }));
+            }
+          }
+          return [...next.values()];
+        });
+      } catch (e) {
+        if (!controller.signal.aborted) setDetectionError(e instanceof Error ? e.message : "Unable to scan discrepancies");
+      } finally {
+        if (!controller.signal.aborted) setLoadingDetected(false);
+      }
+    })();
+    return () => controller.abort();
+  }, [inventoryLocation]);
+
+  useEffect(() => {
+    if (!jumpTarget) return;
+    const frame = requestAnimationFrame(() => {
+      const card = document.getElementById(`adjustment-product-${jumpTarget.id}`);
+      card?.scrollIntoView({ behavior: "smooth", block: "center" });
+      card?.focus({ preventScroll: true });
+    });
+    const timer = window.setTimeout(() => setJumpTarget(null), 2000);
+    return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
+  }, [jumpTarget]);
+
   const selected = useMemo(() => new Set(rows.map(r => r.item._id)), [rows]);
-  const available = results.filter(r => !selected.has(r._id));
+  const query = search.trim().toLowerCase();
+  const matchingSelected = query ? rows.filter(({ item }) => {
+    const p = item.product;
+    return [p.name, p.brand?.name, p.sku, p.upc, p.vendorSku, p._id, nameOf(p)]
+      .some(value => String(value ?? "").toLowerCase().includes(query));
+  }).map(r => r.item) : [];
+  // Keep matching existing rows visible even if server pagination would hide them.
+  const matchingIds = new Set(matchingSelected.map(item => item._id));
+  const available = [...matchingSelected, ...results.filter(item => !matchingIds.has(item._id))];
   const groups = useMemo(() => {
     const map = new Map<string, Row[]>();
     for (const row of rows) { const brand = row.item.product.brand?.name ?? "No Brand"; map.set(brand, [...(map.get(brand) ?? []), row]); }
@@ -100,6 +183,18 @@ export default function RequestInventoryAdjustmentModal({ inventoryLocation, onC
     });
     setSearch(""); setSearchPage(1); setConfirm(false);
   };
+  const jumpTo = (item: InventorySearchItem) => {
+    const brand = item.product.brand?.name ?? "No Brand";
+    setCollapsed(old => ({ ...old, [brand]: false }));
+    setSearch(""); setSearchPage(1);
+    setJumpTarget({ id: item._id });
+  };
+
+  const chooseProduct = (item: InventorySearchItem) => {
+    if (!selected.has(item._id)) add([item]);
+    jumpTo(item);
+  };
+
   const addBrand = async (brand: Brand) => {
     if (brandLock.current) return;
     brandLock.current = true; setAddingBrand(brand._id); setSearchError("");
@@ -174,23 +269,73 @@ export default function RequestInventoryAdjustmentModal({ inventoryLocation, onC
   );
   const active = changed.filter(c => !c.valid || c.delta !== 0 || c.historical > 0);
   const affected = new Set(active.map(c => c.row.item._id)).size;
-  const valid = active.length > 0 && affected <= MAX_PRODUCTS && active.every(c => c.valid && (c.delta !== 0 || c.historical > 0) && c.e.reason.trim() && c.e.reason.trim().length <= 1000);
+  const activeByInventory = new Map<string, typeof active>();
+  for (const change of active) {
+    const id = change.row.item._id;
+    const group = activeByInventory.get(id) ?? [];
+    group.push(change);
+    activeByInventory.set(id, group);
+  }
+  const hasMixedPhysical = [...activeByInventory.values()].some(changes =>
+    changes.length > 1 && changes.some(c => !isReservedInventoryField(c.field))
+  );
+  const valid = active.length > 0 && !hasMixedPhysical && active.every(c => {
+    if (!c.valid || (c.delta === 0 && c.historical === 0)) return false;
+    if (isReservedInventoryField(c.field)) return true;
+    if (c.field === "inactiveInventory") return !!c.e.reason.trim() && c.e.reason.trim().length <= 1000;
+    if (c.e.reasonCode === "physicalCount") return true;
+    if (c.e.reasonCode === "damagedProduct") return c.delta < 0 && !!c.e.evidenceFile;
+    if (c.e.reasonCode === "productExpired") return c.delta < 0 && !!c.e.expirationDate;
+    return false;
+  });
+  const detectedCount = rows.filter(row => INVENTORY_FIELDS.some(field =>
+    isReservedInventoryField(field) && (row.snapshots[field]?.difference ?? 0) > 0
+  )).length;
+
+  const selectDetected = () => {
+    setRows(old => old.map(selectPositiveDiscrepancies));
+    setConfirm(false);
+  };
   const busy = saving || !!addingBrand || !!checking;
   const submit = async () => {
-    if (!valid || !confirm || busy || submitLock.current || brandLock.current || allocationLock.current || receipt) return;
+    if (!valid || !confirm || busy || loadingDetected || submitLock.current || brandLock.current || allocationLock.current || receipt) return;
     submitLock.current = true; setSaving(true); setError("");
     try {
-      const products = rows.flatMap(row => {
-        const adjustments = active.filter(c => c.row.item._id === row.item._id).map(c => ({ inventoryField: c.field, originalQuantity: row.item[c.field], requestedQuantity: Number(c.e.count), inventorySnapshotAt: row.item.updatedAt, requestReason: c.e.reason.trim(), requestedReconciliationQuantity: c.historical || undefined }));
-        return adjustments.length ? [{ inventoryId: row.item._id, adjustments }] : [];
-      });
+      const products = [];
+      for (const row of rows) {
+        const adjustments = [];
+        for (const c of activeByInventory.get(row.item._id) ?? []) {
+          let requestEvidenceImageUrl: string | undefined;
+          if (c.field === "currentInventory" && c.e.reasonCode === "damagedProduct") {
+            const file = c.e.evidenceFile!;
+            requestEvidenceImageUrl = uploadedUrls.current.get(file);
+            if (!requestEvidenceImageUrl) {
+              requestEvidenceImageUrl = await uploadImageToCloudinary(file);
+              uploadedUrls.current.set(file, requestEvidenceImageUrl);
+            }
+          }
+          adjustments.push({
+            inventoryField: c.field,
+            originalQuantity: row.item[c.field],
+            requestedQuantity: Number(c.e.count),
+            inventorySnapshotAt: row.item.updatedAt,
+            requestReason: c.e.reason.trim(),
+            requestReasonCode: c.field === "currentInventory" ? c.e.reasonCode : undefined,
+            requestEvidenceImageUrl,
+            requestExpirationDate: c.field === "currentInventory" && c.e.reasonCode === "productExpired"
+              ? c.e.expirationDate : undefined,
+            requestedReconciliationQuantity: c.historical || undefined,
+          });
+        }
+        if (adjustments.length) products.push({ inventoryId: row.item._id, adjustments });
+      }
       const result = await json("/api/inventory-adjustments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ inventoryLocation, requestNotes, products }) });
       setReceipt({ id: result.id, number: result.number });
     } catch (e) { setError(e instanceof Error ? e.message : "Submission failed"); setConfirm(false); }
     finally { submitLock.current = false; setSaving(false); }
   };
   const suggestions = [...brands.map(b => ({ type: "brand" as const, data: b })), ...available.map(p => ({ type: "product" as const, data: p }))];
-  const selectSuggestion = (index: number) => { const s = suggestions[index]; if (!s || busy || loadingSearch) return; if (s.type === "brand") void addBrand(s.data); else add([s.data]); };
+  const selectSuggestion = (index: number) => { const s = suggestions[index]; if (!s || busy || loadingSearch) return; if (s.type === "brand") void addBrand(s.data); else chooseProduct(s.data); };
   const close = () => { if (!busy && !submitLock.current && !brandLock.current && !allocationLock.current) { if (receipt) onSuccess(receipt); else if (!active.length || window.confirm("Discard this inventory adjustment draft?")) onClose(); } };
 
   useEffect(() => { closeRef.current = close; });
@@ -213,16 +358,27 @@ export default function RequestInventoryAdjustmentModal({ inventoryLocation, onC
             {loadingSearch && <p className="p-3 text-sm text-blue-700">Searching…</p>}
             {searchError && <p role="alert" className="p-3 text-sm text-red-700">{searchError}</p>}
             {!loadingSearch && <>{brands.length > 0 && <p className="sticky top-0 bg-blue-50 p-2 text-xs font-bold text-blue-800">MATCHING BRANDS</p>}{brands.map((b, i) => <button key={b._id} disabled={busy} type="button" onClick={() => void addBrand(b)} className={`flex w-full items-center justify-between gap-2 border-b px-2 py-3 text-left text-sm ${highlight === i ? "bg-blue-100" : "hover:bg-gray-50"}`}><span>{b.name}</span><span className="shrink-0 text-xs font-bold text-blue-700">{addingBrand === b._id ? "Adding…" : "Add all products"}</span></button>)}
-              <p className="sticky top-0 bg-gray-100 p-2 text-xs font-bold">MATCHING PRODUCTS</p>{available.map((item, i) => <button key={item._id} disabled={busy} type="button" onClick={() => add([item])} className={`flex w-full justify-between gap-2 border-b p-3 text-left text-sm ${highlight === brands.length + i ? "bg-blue-100" : "hover:bg-gray-50"}`}><span className="min-w-0"><b className="break-words">{nameOf(item.product)}</b><span className="block text-xs text-gray-500">SKU: {item.product.sku} · Current: {item.currentInventory}</span></span><span className="text-green-700">+ Add</span></button>)}
-              {!available.length && !brands.length && <p className="p-3 text-sm text-gray-500">No unselected matching products on this page.</p>}
+              <p className="sticky top-0 bg-gray-100 p-2 text-xs font-bold">MATCHING PRODUCTS</p>{available.map((item, i) => <button key={item._id} disabled={busy} type="button" onClick={() => chooseProduct(item)} className={`flex w-full justify-between gap-2 border-b p-3 text-left text-sm ${highlight === brands.length + i ? "bg-blue-100" : "hover:bg-gray-50"}`}><span className="min-w-0"><b className="break-words">{nameOf(item.product)}</b><span className="block text-xs text-gray-500">SKU: {item.product.sku} · Current: {item.currentInventory}</span></span><span className="shrink-0 font-bold text-green-700">{selected.has(item._id) ? "Go to ↓" : "+ Add"}</span></button>)}
+              {!available.length && !brands.length && <p className="p-3 text-sm text-gray-500">No matching products on this page.</p>}
               {searchTotal > 50 && <div className="flex items-center justify-between p-2 text-xs"><button type="button" className={buttonClass} disabled={searchPage <= 1 || busy} onClick={() => setSearchPage(p => p - 1)}>Previous</button><span>Page {searchPage} / {Math.ceil(searchTotal / 50)}</span><button type="button" className={buttonClass} disabled={searchPage * 50 >= searchTotal || busy} onClick={() => setSearchPage(p => p + 1)}>Next</button></div>}</>}
           </div>}
         </div>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-2 sm:p-3">
-          <p className="text-sm font-bold">Selected products ({rows.length})</p>
-          {!rows.length && <p className="rounded-xl bg-white p-6 text-center text-sm text-gray-500">Search for a product or select a brand to begin.</p>}
+          <div className="rounded-xl bg-white p-3 space-y-2 text-sm">
+            {loadingDetected ? <p role="status">Scanning this warehouse for unallocated Presaved and On Route units…</p> : detectionError ? <p role="alert" className="text-red-700">{detectionError}. You can still search manually. Reopen the request to retry.</p> : <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <b>{detectedCount} products with suggested discrepancies</b>
+                {detectedCount > 0 && <button type="button" disabled={busy} className={buttonClass} onClick={selectDetected}>Select all detected</button>}
+              </div>
+              <p className="text-xs text-gray-600">Detected discrepancies are selected automatically. Uncheck any you want to exclude. Actual inventory changes require management approval.</p>
+              {detectionSummary.pendingFields > 0 && <p className="text-xs text-gray-600">{detectionSummary.pendingFields} reserved fields already have a pending request and were skipped.</p>}
+              {detectionSummary.failedChecks > 0 && <details className="text-xs text-amber-800"><summary>{detectionSummary.failedChecks} checks could not be completed. Review separately.</summary>{detectionSummary.warnings.map((w, i) => <p key={i}>{w.sku} · {w.inventoryField}: {w.message}</p>)}</details>}
+            </>}
+          </div>
+          <p className="text-sm font-bold">Products in request ({rows.length})</p>
+          {!rows.length && !loadingDetected && <p className="rounded-xl bg-white p-6 text-center text-sm text-gray-500">Search for a product or select a brand to begin.</p>}
           {groups.map(([brand, group]) => <section key={brand} className="space-y-1"><button type="button" onClick={() => setCollapsed(old => ({ ...old, [brand]: !old[brand] }))} className="flex w-full justify-between rounded-xl bg-gray-300 p-2 text-left font-bold" aria-expanded={!collapsed[brand]}><span>{brand} ({group.length})</span><span>{collapsed[brand] ? "▸" : "▾"}</span></button>
-            {!collapsed[brand] && group.map(row => <article key={row.item._id} className="rounded-xl bg-white p-2 shadow-sm">
+            {!collapsed[brand] && group.map(row => <article key={row.item._id} id={`adjustment-product-${row.item._id}`} tabIndex={-1} className={`rounded-xl bg-white p-2 shadow-sm outline-none ${jumpTarget?.id === row.item._id ? "ring-2 ring-blue-500" : ""}`}>
               <div className="mb-3 flex items-start justify-between gap-2"><div className="min-w-0"><h3 className="break-words font-bold">{nameOf(row.item.product)}</h3><p className="text-xs text-gray-500">SKU: {row.item.product.sku} | UPC: {row.item.product.upc ?? "—"}</p></div><button type="button" disabled={busy} className="rounded-lg bg-red-200 p-2 text-xs font-bold text-red-800" onClick={() => { setRows(old => old.filter(r => r.item._id !== row.item._id)); setConfirm(false); }}><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="size-5">
   <path strokeLinecap="round" strokeLinejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
 </svg>
@@ -300,9 +456,58 @@ export default function RequestInventoryAdjustmentModal({ inventoryLocation, onC
                         </p>
                       )}
                     </>}
-                  </> : <label className="block text-xs">Counted quantity (optional)<input type="text" inputMode="numeric" pattern="[0-9]*" disabled={busy} value={e?.count ?? ""} placeholder="Unchanged" className={inputClass} onChange={ev => edit(row.item._id, field, ev.target.value === "" ? undefined : { count: ev.target.value, reason: e?.reason ?? "" })} /></label>}
+                  </> : <label className="block text-xs">Counted quantity (optional)<input type="text" inputMode="numeric" pattern="[0-9]*" disabled={busy} value={e?.count ?? ""} placeholder="Unchanged" className={inputClass} onChange={ev => edit(row.item._id, field, ev.target.value === "" ? undefined : { ...e, count: ev.target.value, reason: e?.reason ?? "" })} /></label>}
                   {field === "inactiveInventory" && e && <p className="text-[11px] text-amber-800">Existing pending inventory reviews must be checked before approval.</p>}
-                  {e && <><p className={`text-xs font-bold ${Number(e.count) - original < 0 ? "text-red-700" : "text-green-700"}`}>{isCount(e.count) ? `Difference: ${signed(Number(e.count) - original)}` : "Enter a non-negative whole number"}</p><label className="block text-xs">Reason<textarea disabled={busy} maxLength={1000} rows={2} value={e.reason} className={`${inputClass} resize-none`} onChange={ev => edit(row.item._id, field, { ...e, reason: ev.target.value })} /></label></>}
+                  {e && <><p className={`text-xs font-bold ${Number(e.count) - original < 0 ? "text-red-700" : "text-green-700"}`}>{isCount(e.count) ? `Difference: ${signed(Number(e.count) - original)}` : "Enter a non-negative whole number"}</p>{field === "currentInventory" && isCount(e.count) && Number(e.count) !== original && <>
+                    <label className="block text-xs">Reason
+                      <select required disabled={busy} value={e.reasonCode ?? ""} className={inputClass}
+                        onChange={ev => {
+                          const code = ev.target.value as CurrentAdjustmentReason;
+                          edit(row.item._id, field, { count: e.count, reasonCode: code || undefined, reason: CURRENT_ADJUSTMENT_REASONS[code] ?? "" });
+                        }}>
+                        <option value="">Select a reason</option>
+                        {Object.entries(CURRENT_ADJUSTMENT_REASONS).map(([code, label]) => <option key={code} value={code}>{label}</option>)}
+                      </select>
+                    </label>
+                    {e.reasonCode === "damagedProduct" && <div className="space-y-2 text-xs">
+                      <p className="font-bold">Damaged product picture (required)</p>
+                      <div className="flex flex-wrap gap-2">
+                        {[
+                          { label: "Take picture", capture: "environment" as const, className: "hidden [@media(any-pointer:coarse)]:inline-flex" },
+                          { label: "Choose photo or file", capture: undefined, className: "inline-flex" },
+                        ].map(option => (
+                          <label key={option.label} className={`${buttonClass} ${option.className} min-w-0 flex-1 cursor-pointer items-center justify-center text-center focus-within:ring-2 focus-within:ring-blue-500 ${busy ? "pointer-events-none opacity-50" : ""}`}>
+                            {option.label}
+                            <input type="file" accept="image/*" capture={option.capture} disabled={busy}
+                              aria-label={option.label}
+                              tabIndex={busy ? -1 : undefined}
+                              className="sr-only"
+                              onChange={ev => {
+                                const file = ev.target.files?.[0];
+                                ev.target.value = "";
+                                if (!file) return;
+                                const isImage = file.type.startsWith("image/") ||
+                                  (!file.type && /\.(jpe?g|png|webp|heic|heif)$/i.test(file.name));
+                                if (!isImage || file.size > 10 * 1024 * 1024) {
+                                  setError("Select an image of at most 10 MB.");
+                                  return;
+                                }
+                                setError("");
+                                edit(row.item._id, field, { ...e, evidenceFile: file });
+                              }} />
+                          </label>
+                        ))}
+                      </div>
+                      {e.evidenceFile && <span className="block break-all text-green-800">{e.evidenceFile.name}</span>}
+                    </div>}
+                    {e.reasonCode === "productExpired" && <fieldset disabled={busy} className="min-w-0 space-y-1 text-xs">
+                      <legend>Expiration date (required)</legend>
+                      <SingleDatePicker text="Product expiration date" reason="productExpired"
+                        value={e.expirationDate ?? ""} hasError={!e.expirationDate}
+                        onChange={value => { if (!busy) edit(row.item._id, field, { ...e, expirationDate: value }); }} />
+                    </fieldset>}
+                    {e.reasonCode && e.reasonCode !== "physicalCount" && Number(e.count) >= original && <p className="text-xs text-red-700">Damaged or expired product must decrease current inventory.</p>}
+                  </>}{field === "inactiveInventory" && <label className="block text-xs">Reason<textarea disabled={busy} maxLength={1000} rows={2} value={e.reason} className={`${inputClass} resize-none`} onChange={ev => edit(row.item._id, field, { ...e, reason: ev.target.value })} /></label>}</>}
                 </div>;
               })}</div>
             </article>)}
@@ -313,8 +518,8 @@ export default function RequestInventoryAdjustmentModal({ inventoryLocation, onC
           {error && <p role="alert" className="rounded-xl bg-red-50 p-2 text-xs text-red-800">{error}</p>}
           <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={confirm} disabled={!valid || busy} onChange={e => setConfirm(e.target.checked)} className="h-8 w-8"/>I verified the counts and understand that management must approve the changes.</label>
           <div className="flex flex-wrap justify-between gap-2 text-xs font-bold mb-2"><span>{affected} changed products | {active.length} adjustments</span><span>Increases: <b className="text-green-700">+{active.filter(c => c.valid).reduce((n, c) => n + Math.max(0, c.delta), 0)}</b> | Decreases: <b className="text-red-700">−{active.filter(c => c.valid).reduce((n, c) => n + Math.max(0, -c.delta), 0)}</b></span></div>
-          {affected > MAX_PRODUCTS && <p className="text-xs text-red-700">Submit at most {MAX_PRODUCTS} changed products per request.</p>}
-          <div className="flex gap-2"><button type="button" disabled={!valid || !confirm || busy} onClick={() => void submit()} className="min-h-11 flex-1 rounded-xl bg-blue-700 px-4 text-sm font-bold text-white disabled:opacity-50">{saving ? "Submitting…" : "Submit adjustment request"}</button></div>
+          {hasMixedPhysical && <p className="text-xs text-red-700">Submit a physical inventory change separately from other changes for the same product.</p>}
+          <div className="flex gap-2"><button type="button" disabled={!valid || !confirm || busy || loadingDetected} onClick={() => void submit()} className="min-h-11 flex-1 rounded-xl bg-blue-700 px-4 text-sm font-bold text-white disabled:opacity-50">{saving ? "Submitting…" : "Submit adjustment request"}</button></div>
         </footer>
       </>}
     </section>

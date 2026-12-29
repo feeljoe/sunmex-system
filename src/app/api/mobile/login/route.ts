@@ -8,9 +8,10 @@ export async function POST(req: Request) {
   await connectToDatabase();
   const { username, password } = await req.json();
 
-  const user = await User.findOne({ username });
+  if(typeof username!=="string"||typeof password!=="string")return NextResponse.json({error:"Invalid credentials"},{status:401});
+  const user = await User.findOne({ username:username.trim().toLowerCase() });
 
-  if (!user) {
+  if (!user || user.isActive === false) {
     return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
   }
 
@@ -24,6 +25,7 @@ export async function POST(req: Request) {
     {
       userId: user._id,
       role: user.userRole,
+      authVersion: user.authVersion ?? 0,
     },
     process.env.JWT_SECRET!,
     { expiresIn: "1d" }

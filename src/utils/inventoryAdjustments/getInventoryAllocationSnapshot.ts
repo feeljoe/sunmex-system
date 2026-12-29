@@ -48,11 +48,21 @@ export interface InventoryAllocationItem {
     | "null";
 }
 
+// Used by bulk suggestion scans and write paths that load fresh data inside
+// the same transaction. Never use cached client snapshots here.
+export interface PreloadedAllocationData {
+    inventory: any;
+    preorders: any[];
+    creditMemos: any[];
+    loadRequests: any[];
+}
+
 interface Params {
     inventoryId: string;
     inventoryLocation: InventoryLocation;
     inventoryField: ReservedInventoryField;
     session?: ClientSession;
+    preloaded?: PreloadedAllocationData;
 }
 
 const VALID_LOCATIONS = [
@@ -67,11 +77,9 @@ function readQuantity(
     value: unknown,
     label: string
 ): number {
-    const quantity = value ?? 0;
-
-    assertWholeQuantity(quantity, label);
-
-    return quantity;
+    // Missing quantities in legacy records must not be treated as zero.
+    assertWholeQuantity(value, label);
+    return value;
 }
 
 function getWarehouseReturnState(
@@ -104,6 +112,7 @@ export async function getInventoryAllocationSnapshot({
     inventoryLocation,
     inventoryField,
     session,
+    preloaded,
 }: Params) {
     // ==================================================
     // VALIDATION
@@ -143,14 +152,14 @@ export async function getInventoryAllocationSnapshot({
     // INVENTORY
     // ==================================================
 
-    const inventory = await InventoryModel.findOne({
+    const inventory = preloaded?.inventory ?? await InventoryModel.findOne({
         _id: inventoryId,
         ...getInventoryQuery(inventoryLocation),
     })
         .session(session ?? null)
         .lean();
 
-    if (!inventory) {
+    if (!inventory || String(inventory._id) !== String(inventoryId)) {
         throw new InventoryAdjustmentError(
             "Inventory not found in selected warehouse",
             404
@@ -193,9 +202,10 @@ export async function getInventoryAllocationSnapshot({
     // 1. PREORDERS
     // ==================================================
 
-    const preorders = await PreOrder.find({
-        ...locationFilter,
-
+    const preorders = preloaded
+        ? preloaded.preorders.filter((po) =>
+            (isPresaved ? ["pending", "assigned"] : ["ready", "delivered"]).includes(po.status))
+        : await PreOrder.find({
         status: {
             $in: isPresaved
                 ? ["pending", "assigned"]
@@ -205,7 +215,7 @@ export async function getInventoryAllocationSnapshot({
         "products.productInventory": inventory._id,
     })
         .select(
-            "_id number status createdAt client " +
+            "_id number status createdAt client inventoryLocation " +
             "routeAssigned products warehouseReturnProcessed"
         )
         .populate("client", "clientName")
@@ -219,6 +229,13 @@ export async function getInventoryAllocationSnapshot({
             preorder.warehouseReturnProcessed === true
         ) {
             continue;
+        }
+
+        if ((preorder.inventoryLocation ?? "phoenix") !== inventoryLocation) {
+            throw new InventoryAdjustmentError(
+                `Inventory location mismatch in ${preorder.number}; verify the original warehouse`,
+                409
+            );
         }
 
         let quantity = 0;
@@ -313,10 +330,12 @@ export async function getInventoryAllocationSnapshot({
     // ==================================================
 
     if (!isPresaved) {
-        const creditMemos = await CreditMemo.find({
+        const creditMemos = preloaded?.creditMemos ?? await CreditMemo.find({
             ...locationFilter,
 
             status: "received",
+            directSale:null,
+            inventoryMovementScope:{$nin:["route","accountingOnly"]},
 
             warehouseStatus: {
                 $ne: "completed",
@@ -326,14 +345,15 @@ export async function getInventoryAllocationSnapshot({
         })
             .select(
                 "_id number status client routeAssigned " +
-                "createdAt products warehouseStatus"
+                "createdAt products warehouseStatus inventoryMovementScope directSale"
             )
             .populate("client", "clientName")
-            .populate("routeAssigned", "code")
+            .populate("routeAssigned", "code type")
             .session(session ?? null)
             .lean();
 
         for (const creditMemo of creditMemos) {
+            if (creditMemo.status !== "received" || creditMemo.warehouseStatus === "completed" || creditMemo.directSale || ["route","accountingOnly"].includes(creditMemo.inventoryMovementScope) || (!creditMemo.inventoryMovementScope&&creditMemo.routeAssigned?.type==="vendor")) continue;
             let quantity = 0;
 
             for (const line of creditMemo.products) {
@@ -392,7 +412,7 @@ export async function getInventoryAllocationSnapshot({
     // ==================================================
 
     if (inventoryLocation === "phoenix") {
-        const loadRequests = await LoadRequest.find({
+        const loadRequests = preloaded?.loadRequests ?? await LoadRequest.find({
             status: {
                 $in: [
                     "approved",
@@ -554,15 +574,15 @@ export async function getInventoryAllocationSnapshot({
     // 4. REMAINING ALLOCATION SOURCES
     // ==================================================
     //
-    // Pending verification:
+    // Standard load-request delivery removes the delivered units from
+    // Phoenix's onRouteInventory before adding them to Route.inventory.
+    // Direct sales and route audits then operate on that separate inventory
+    // (returned audit quantities go to currentInventory). Adding them here
+    // would double-count the standard flow.
     //
-    // - Approved/assigned/prepared Load Requests
-    // - Route inventory and Direct Sales
-    // - Route Audit movements
-    // - Legacy document compatibility
-    //
-    // Do not enable reconciliation approvals until
-    // these sources have been verified.
+    // The legacy loadRouteInventory service did increment onRouteInventory.
+    // Its historical use cannot be established from the document fields.
+    // Preserve the existing approval gate until legacy sources are verified.
     // ==================================================
 
     const calculationComplete = process.env.NODE_ENV === "development";

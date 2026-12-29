@@ -1,3 +1,4 @@
+import { validateQuantity } from "@/lib/inventory/validateQuantity";
 import { connectToDatabase } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
@@ -131,6 +132,7 @@ export async function POST(req: Request) {
       let total = 0;
   
       for (const item of products) {
+        item.quantity=validateQuantity(item.quantity,"Sale quantity",{allowZero:false});
         const routeItem = route.inventory.find(
           (i: any) => i.product.toString() === item.product
         );

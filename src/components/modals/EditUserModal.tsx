@@ -17,6 +17,8 @@ export function EditUserModal({ user, onClose, onSaved }: any) {
     password: "",
     salary: user.salary || 0,
     location: user.location || "phoenix",
+    isActive: user.isActive !== false,
+    payrollEnabled: user.payrollEnabled !== false,
   });
 
   const [loading, setLoading] = useState(false);
@@ -52,7 +54,7 @@ export function EditUserModal({ user, onClose, onSaved }: any) {
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-(--secondary) rounded-2xl shadow-2xl w-full max-w-xl p-6 space-y-4">
+      <div className="bg-(--secondary) rounded-2xl shadow-2xl w-full max-w-xl max-h-[95dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
 
         <h2 className="text-lg lg:text-2xl font-semibold text-center p-2">Edit User</h2>
 
@@ -156,6 +158,10 @@ export function EditUserModal({ user, onClose, onSaved }: any) {
           />
         </div>
 
+        <section className="space-y-2 rounded-xl bg-white p-3 text-sm">
+          <label className="flex items-start gap-2"><input className="mt-1" type="checkbox" checked={form.isActive} onChange={e=>setForm(prev=>({...prev,isActive:e.target.checked}))}/><span><b>Active account</b><br/><span className="text-xs text-gray-600">Inactive accounts cannot sign in or reuse their existing authenticated sessions.</span></span></label>
+          <label className="flex items-start gap-2"><input className="mt-1" type="checkbox" checked={form.payrollEnabled} onChange={e=>setForm(prev=>({...prev,payrollEnabled:e.target.checked}))}/><span><b>Include in payroll</b><br/><span className="text-xs text-gray-600">Applies to future calculations, not already processed payroll. Independent of account access.</span></span></label>
+        </section>
         <div className="flex justify-between gap-4 pt-4">
           <button
             className="px-4 py-2 rounded-xl font-bold bg-gray-400 text-gray-800 hover:bg-gray-800 hover:text-white cursor-pointer transition-colors duration:500"

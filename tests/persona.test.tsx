@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import {renderToStaticMarkup} from "react-dom/server";
+import React from "react";
+import {defaultPersona,parsePersona,randomPersona} from "../src/lib/avatar/persona";
+import PersonaPortrait from "../src/app/components/PersonaPortrait";
+assert.deepEqual(parsePersona(defaultPersona),defaultPersona);
+assert.equal(parsePersona({...defaultPersona,hairColor:"url(https://example.com)"}),null);
+assert.equal(parsePersona({...defaultPersona,extra:"anything"}),null);
+for(let i=0;i<30;i++)assert.ok(parsePersona(randomPersona()));
+const markup=renderToStaticMarkup(<PersonaPortrait persona={defaultPersona}/>);
+assert.ok(markup.includes("Personal avatar"));
+assert.ok(markup.includes(defaultPersona.skin));
+console.log("Persona assertions passed");

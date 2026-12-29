@@ -86,14 +86,14 @@ export default function CompanySettingsForm() {
     }
 
     const inputClass =
-        "w-full p-3 bg-white border border-gray-300 " +
-        "rounded-xl outline-none focus:ring-2 focus:ring-blue-400";
+        "w-full p-2 bg-white " +
+        "rounded-3xl outline-none focus:ring-2 focus:ring-blue-400";
 
     return (
         <form
             onSubmit={saveSettings}
-            className="bg-(--secondary) rounded-xl shadow-xl p-2 mt-2
-                 w-[97vw] md:w-[70vw] mx-auto space-y-2"
+            className="bg-(--secondary) rounded-3xl shadow-xl p-2
+                 w-full mx-auto space-y-1"
         >
             <div>
                 <label className="font-semibold block mb-1">
@@ -220,12 +220,12 @@ export default function CompanySettingsForm() {
                 </p>
             )}
 
-            <div className="flex justify-end">
+            <div className="flex justify-start">
                 <button
                     type="submit"
                     disabled={saving}
-                    className="bg-blue-600 text-white px-6 py-3
-                     rounded-xl font-bold cursor-pointer
+                    className="bg-blue-600 text-white px-4 py-2 mt-1
+                     rounded-3xl font-bold cursor-pointer
                      hover:bg-blue-700 disabled:opacity-50"
                 >
                     {saving ? "Saving..." : "Save Changes"}

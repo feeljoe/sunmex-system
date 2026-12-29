@@ -1,6 +1,7 @@
 "use client";
 import type { InventoryField } from "@/types/inventoryAdjustment";
-export type Preview = { inventoryId: string; snapshotAt: string; currentInventory: number; inactiveInventory: number; preSavedInventory: number; onRouteInventory: number; pendingReviewQuantity: number; lots: { lotId: string; lotNumber: string; currentQty: number; reservedQty: number; unitCost: number | null; expirationDate: string | null }[] };
+import type { PhysicalPreview } from "@/utils/inventoryAdjustments/planPhysicalAdjustment";
+export type Preview = PhysicalPreview;
 export type PlanDraft = { target: string; mode: "" | "lots" | "counterOnly"; quantities: Record<string, string>; newQty: string; newCost: string; expiration: string; verified: boolean };
 export const blankPlan = (
   target: number,
@@ -66,7 +67,7 @@ export function preparePhysicalPlan(field: InventoryField, original: number, req
   return { approvedQuantity: target, mode: draft.mode, snapshotAt: preview.snapshotAt, lots, newLot };
 }
 const inputClass = "w-full rounded-lg border bg-white p-2 text-sm";
-export default function PhysicalAdjustmentPlan({ field, original, requested, requestSnapshotAt, preview, draft, onChange, disabled }: { field: InventoryField; original: number; requested: number; requestSnapshotAt: string; preview?: Preview; draft: PlanDraft; onChange: (v: PlanDraft) => void; disabled: boolean }) {
+export default function PhysicalAdjustmentPlan({ field, original, requested, requestSnapshotAt, preview, draft, onChange, disabled, lockTarget = false }: { field: InventoryField; original: number; requested: number; requestSnapshotAt: string; preview?: Preview; draft: PlanDraft; onChange: (v: PlanDraft) => void; disabled: boolean; lockTarget?: boolean }) {
   const change = (patch: Partial<PlanDraft>) => onChange({ ...draft, ...patch, verified: false });
   if (!preview) return <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-800">Inventory preview unavailable. Reload this request before approving.</p>;
   if (Date.parse(preview.snapshotAt) !== Date.parse(requestSnapshotAt) || (field !== "currentInventory" && field !== "inactiveInventory") || preview[field] !== original) return <p className="rounded-lg bg-red-50 p-2 text-xs text-red-800">Inventory changed since the count. Submit a fresh request after recounting.</p>;
@@ -75,7 +76,7 @@ export default function PhysicalAdjustmentPlan({ field, original, requested, req
   const free = preview.lots.reduce((s, l) => s + l.currentQty - l.reservedQty, 0);
   return <section className="space-y-3 rounded-xl border bg-gray-50 p-3">
     <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3"><div>Recorded<b className="block text-lg">{original}</b></div><div>Requested<b className="block text-lg">{requested}</b></div><div>Pending inactive reviews<b className="block text-lg">{preview.pendingReviewQuantity}</b></div></div>
-    <label className="block text-sm font-bold">Authorized physical count<input disabled={disabled} inputMode="numeric" value={draft.target} className={inputClass} onChange={e => change({ target: e.target.value, quantities: {}, newQty: "" })} /></label>
+    <label className="block text-sm font-bold">Live balance after requested change<input readOnly={lockTarget} disabled={disabled} inputMode="numeric" value={draft.target} className={inputClass} onChange={e => change({ target: e.target.value, quantities: {}, newQty: "" })} /></label>
     <p className="text-sm">Authorized change: <b>{delta > 0 ? "+" : ""}{delta}</b></p>
     <label className="block text-sm font-bold">Lot treatment<select disabled={disabled} className={inputClass} value={draft.mode} onChange={e => change({ mode: e.target.value as PlanDraft["mode"], quantities: {}, newQty: "" })}><option value="">Choose treatment</option>{field === "currentInventory" && <option value="lots">Apply change to identified lots</option>}<option value="counterOnly">Counter correction only — lots already correct</option></select></label>
     {field === "inactiveInventory" && <p className="text-xs text-amber-800">Only counter corrections are supported for inactive stock. Disposal and restoration require a separate lot-aware workflow. Pending review units cannot be removed.</p>}

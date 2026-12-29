@@ -1,21 +1,23 @@
-import jwt from "jsonwebtoken";
-import User from "@/models/User";
-import { connectToDatabase } from "@/lib/db";
+import {verifyActiveBearer} from "./accountAccess";
+import { getServerSession } from "next-auth";
+import { authOptions } from "./auth";
 
 export async function authenticateMobile(req: Request) {
-  await connectToDatabase();
-
-  const authHeader = req.headers.get("authorization");
-
-  if (!authHeader) throw new Error("Unauthorized");
-
-  const token = authHeader.split(" ")[1];
-
-  const decoded = jwt.verify(token, process.env.JWT_SECRET!) as any;
-
-  const user = await User.findById(decoded.userId);
-
-  if (!user) throw new Error("Unauthorized");
-
+  const authHeader=req.headers.get("authorization");
+  if(!authHeader?.startsWith("Bearer "))throw new Error("Unauthorized");
+  const {user}=await verifyActiveBearer(authHeader.slice(7),process.env.JWT_SECRET!);
   return user;
+}
+
+// Use this at mobile-only route boundaries that previously lacked an auth check.
+export async function mobileAccountAllowed(req: Request) {
+  try {
+    if(req.headers.get("authorization")?.startsWith("Bearer ")){
+      await authenticateMobile(req);
+      return true;
+    }
+    // Preserve legitimate web callers using a validated NextAuth session.
+    const session=await getServerSession(authOptions);
+    return !!session?.user?.id;
+  } catch { return false; }
 }

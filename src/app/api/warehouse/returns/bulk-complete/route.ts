@@ -6,6 +6,8 @@ import LoadRequest from "@/models/LoadRequest";
 import mongoose from "mongoose";
 import { NextResponse } from "next/server";
 import RouteAudit from "@/models/RouteAudit";
+import { createReturnLot,creditMemoUsesWarehouse } from "@/lib/inventory/creditMemoMovement";
+import { closePreorderLots } from "@/lib/inventory/preorderLotMovement";
 import { getOutstandingLoadRequestLots } from "@/lib/inventory/reconcileLoadRequestLots";
 import ForeignInventory
   from "@/models/ForeignInventory";
@@ -122,7 +124,9 @@ export async function PATCH(req: Request) {
     const creditMemos = await CreditMemo.find({
       _id: { $in: cmIds },
       inventoryLocation: warehouseLocation,
-    }).session(session);
+      directSale:null,
+      inventoryMovementScope:{$nin:["route","accountingOnly"]},
+    }).populate("routeAssigned","type").session(session);
 
     if (creditMemos.length !== cmIds.length) {
       throw new WarehouseScopeError(
@@ -132,6 +136,7 @@ export async function PATCH(req: Request) {
     }
 
     for (const cm of creditMemos) {
+      if(!creditMemoUsesWarehouse(cm)||cm.routeAssigned?.type==="vendor")throw new Error("Route-stock credit memos cannot be reconciled as warehouse stock");
       if (cm.status !== "received") {
         throw new Error(
           `Credit Memo ${cm.number} has not been received`
@@ -260,35 +265,23 @@ export async function PATCH(req: Request) {
       if (!["good return", "returned", "credit memo"].includes(agg.newReason)) {
         throw new Error(`Invalid Credit Memo return reason: ${agg.newReason}`);
       }
-      const invUpdate: any = {
-        $inc: {
-          onRouteInventory: -pickedQty,
-        },
-      };
-      if (agg.newReason === "good return" || agg.newReason === "returned") {
-        invUpdate.$inc.currentInventory = verifiedQty;
+      const inventory=await InventoryModel.findOne({product:agg.productId,...(inventoryLocation!=="phoenix"?{location:inventoryLocation}:{})}).session(session);
+      if(!inventory||Number(inventory.onRouteInventory??0)<pickedQty)throw new Error(`Credit Memo inventory update failed for product ${agg.productId} in ${inventoryLocation}. Insufficient on-route balance.`);
+      inventory.onRouteInventory=Number(inventory.onRouteInventory??0)-pickedQty;
+      const sellable=agg.newReason==="good return"||agg.newReason==="returned";
+      let remainingVerified=verifiedQty;
+      for(const {cm,line} of matchingLines){
+        const assignedVerified=Math.min(Number(line.pickedQuantity??0),remainingVerified);
+        line.warehouseVerifiedQuantity=assignedVerified;
+        line.returnReason=sellable?"good return":"credit memo";
+        if(sellable&&assignedVerified){
+          const allocation=await createReturnLot({inventory,productId:String(agg.productId),quantity:assignedVerified,location:inventoryLocation,source:cm.number,expirationDate:line.expirationDate,session});
+          line.warehouseRestockLotAllocations=allocation?[allocation]:[];
+        }
+        remainingVerified-=assignedVerified;
       }
-      const inventoryFilter: any = {
-        product: agg.productId, onRouteInventory: { $gte: pickedQty },
-      };
-      if (inventoryLocation !== "phoenix") {
-        inventoryFilter.location = inventoryLocation;
-      }
-      const result = await InventoryModel.updateOne(inventoryFilter, invUpdate, { session });
-      if (result.matchedCount !== 1) {
-        throw new Error(`Credit Memo inventory update failed for product ${agg.productId} in ${inventoryLocation}. Inventory may be missing or onRouteInventory insufficient.`);
-      }
-      let remainingVerified = verifiedQty;
-      for (const { line } of matchingLines) {
-        const originalQty = Number(line.pickedQuantity ?? 0);
-        const assignedVerified = Math.min(originalQty, remainingVerified);
-        line.warehouseVerifiedQuantity = assignedVerified;
-        line.returnReason = agg.newReason;
-        remainingVerified -= assignedVerified;
-      }
-      if (remainingVerified !== 0) {
-        throw new Error(`Credit Memo verified quantity distribution failed`);
-      }
+      if(remainingVerified)throw new Error("Credit Memo verified quantity distribution failed");
+      await inventory.save({session});
       console.log("CREDIT MEMO RECONCILED: ", {
         inventoryLocation, productId: agg.productId, pickedQty, verifiedQty, newReason: agg.newReason,
       });
@@ -444,29 +437,28 @@ export async function PATCH(req: Request) {
         throw new Error(`Invalid reconciliation reason: ${agg.newReason}`);
       }
       const { InventoryModel } = getStrictWarehouse(inventoryLocation);
-      const update: any = {
-        $inc: { onRouteInventory: -group.totalDiff },
-      };
-      if (agg.newReason === "returned" || agg.newReason === "missing") {
-        update.$inc.currentInventory = verifiedQty;
-      }
-      const inventoryFilter: any = {
-        _id: inventoryId,
-        product: productId,
-        onRouteInventory: {
-          $gte: group.totalDiff,
-        },
-      };
-      if (inventoryLocation !== "phoenix") {
-        inventoryFilter.location = inventoryLocation;
-      }
-      const result = await InventoryModel.updateOne(inventoryFilter, update, { session });
-      if (result.matchedCount !== 1) {
+      const inventory = await InventoryModel.findOne({
+        _id:inventoryId,product:productId,...(inventoryLocation!=="phoenix"?{location:inventoryLocation}:{}),
+      }).session(session);
+      if(!inventory||Number(inventory.onRouteInventory??0)<group.totalDiff)
         throw new Error(`Inventory reconciliation failed for ${productId} in ${inventoryLocation}. Insufficient on-route quantity or missing inventory`);
+      let remainingSellable=agg.newReason==="damaged"?0:verifiedQty;
+      if (remainingSellable>0 && remainingSellable<group.totalDiff && group.lines.length>1) {
+        const lotIds=new Set(group.lines.flatMap(({p})=>(p.pickedLotAllocations??[]).map((a:any)=>String(a.lotId))));
+        if (lotIds.size>1 || (lotIds.size>0 && group.lines.some(({p})=>!p.pickedLotAllocations?.length)))
+          throw new Error("Partial return spans different lots or legacy documents; reconcile each affected order separately");
       }
-      for (const { p } of group.lines) {
-        p.deviationReason = agg.newReason;
+      for(const {po,p} of group.lines){
+        const picked=Number(p.pickedQuantity??0),delivered=Number(p.deliveredQuantity??0);
+        const restored=Math.min(picked-delivered,remainingSellable);
+        closePreorderLots({inventory,line:p,location:inventoryLocation,picked,delivered,settled:false,restored,tracked:Number(po.lotTrackingVersion??0)>0});
+        remainingSellable-=restored;
+        p.deviationReason=agg.newReason;
       }
+      if(remainingSellable!==0)throw new Error("Unallocated verified preorder units");
+      inventory.onRouteInventory=Number(inventory.onRouteInventory??0)-group.totalDiff;
+      inventory.currentInventory=Number(inventory.currentInventory??0)+(agg.newReason==="damaged"?0:verifiedQty);
+      await inventory.save({session});
       console.log("PREORDER RECONCILED: ", {
         inventoryLocation, inventoryModel: inventoryLocation === "phoenix" ? "ProductInventory" : "ForeignInventory", inventoryId, productId, originalReason, finalReason: agg.newReason, deductedFromRoute: group.totalDiff, restoredToInventory: agg.newReason === "returned" || agg.newReason === "missing" ? verifiedQty : 0,
       });
@@ -871,6 +863,7 @@ export async function PATCH(req: Request) {
     // --- 5. FINALIZE CREDIT MEMOS ---
     for (const cm of creditMemos) {
       cm.warehouseStatus = "completed";
+      cm.inventoryMovementScope="warehouse";
       cm.receivedBy = warehouseUser;
       cm.driverSignature = driverSignature;
       cm.warehouseSignature = warehouseSignature;
@@ -1005,18 +998,10 @@ export async function PATCH(req: Request) {
             group.inventoryLocation;
         }
 
-        const result = await InventoryModel.updateOne(
-          inventoryFilter,
-          { $inc: { currentInventory: verified } },
-          { session }
-        );
-
-        if (result.matchedCount !== 1) {
-          throw new Error(
-            `Audit inventory not found for ${group.productId} ` +
-            `in ${group.inventoryLocation}`
-          );
-        }
+        const inventory=await InventoryModel.findOne(inventoryFilter).session(session);
+        if(!inventory)throw new Error(`Audit inventory not found for ${group.productId} in ${group.inventoryLocation}`);
+        await createReturnLot({inventory,productId:group.productId,quantity:verified,location:group.inventoryLocation as InventoryLocation,source:"ROUTE-AUDIT",session});
+        await inventory.save({session});
       }
 
       let remainingVerified = verified;

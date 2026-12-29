@@ -10,6 +10,8 @@ export async function PATCH(req: Request) {
     if (!user?.user?.id) {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    if(user.user.role!=="admin")return NextResponse.json({error:"Forbidden"},{status:403});
+    await connectToDatabase();
     const session = await mongoose.startSession();
 
     try {
@@ -52,12 +54,13 @@ export async function PATCH(req: Request) {
                 memo.products.forEach((product: any, index: number) => {
                     const quantity = quantities[index];
                     if (typeof quantity !== "number" ||
-                        !Number.isFinite(quantity) ||
+                        !Number.isSafeInteger(quantity) ||
                         quantity < 0 ||
                         quantity > product.quantity
                     ) {
                         throw new Error (`Invalid returned quantity for ${memo.number}`);
                     }
+                    if(quantity>0&&product.returnReason==="good return")throw new Error("Good returns must be received and reconciled through Warehouse Returns");
                     product.pickedQuantity = quantity;
                     product.returnedQuantity = quantity;
 
@@ -76,6 +79,7 @@ export async function PATCH(req: Request) {
                 .trim();
 
                 memo.warehouseStatus = "completed";
+                memo.inventoryMovementScope="accountingOnly";
                 memo.updatedBy = user.user.id;
                 memo.updatedAt = new Date();
                 await memo.save({session});

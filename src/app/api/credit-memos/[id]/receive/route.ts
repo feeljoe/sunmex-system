@@ -1,3 +1,6 @@
+import {mobileAccountAllowed} from "@/lib/mobileAuth";
+import {applyCreditMemoDelta,creditMemoUsesWarehouse,strictLocation} from "@/lib/inventory/creditMemoMovement";
+import {validateQuantity} from "@/lib/inventory/validateQuantity";
 import { connectToDatabase } from "@/lib/db";
 
 import CreditMemo from "@/models/CreditMemo";
@@ -28,6 +31,7 @@ export async function PATCH(
   // CONNECT FIRST
   // ==================================================
 
+  if(!await mobileAccountAllowed(req))return NextResponse.json({error:"Unauthorized"},{status:401});
   await connectToDatabase();
 
 
@@ -104,6 +108,9 @@ export async function PATCH(
 
     }
 
+    if(!creditMemoUsesWarehouse(creditMemo)||creditMemo.warehouseStatus==="completed"||creditMemo.paymentProcessed)
+      throw new Error("This credit memo cannot enter warehouse returns");
+    if(!creditMemo.routeAssigned||creditMemo.routeAssigned.type==="vendor")throw new Error("Assign a warehouse delivery route before receiving this credit memo");
     const processedLineIds = new Set<string>();
     if (body.products.length !== creditMemo.products.length) {
       throw new Error("All credit memo lines must be included");
@@ -241,10 +248,8 @@ export async function PATCH(
     // INVENTORY LOCATION
     // ==================================================
 
-    const inventoryLocation =
-      normalizeInventoryLocation(
-        creditMemo.inventoryLocation
-      );
+    const raw=await CreditMemo.findById(id).select("inventoryLocation").session(session).lean();
+    const inventoryLocation=strictLocation(raw?.inventoryLocation);
 
 
     const isForeignInventory =
@@ -273,7 +278,8 @@ export async function PATCH(
     for (
       const incoming of body.products
     ) {
-      const lineId = String(incoming.lineId ?? "");
+      const candidates=incoming.lineId?[]:creditMemo.products.filter((p:any)=>String(p.product)===String(incoming.product?._id??incoming.product));
+      const lineId=String(incoming.lineId??(candidates.length===1?candidates[0]._id:""));
       if (!mongoose.isValidObjectId(lineId)) {
         throw new Error("Invalid credit memo Line ID");
       }
@@ -296,9 +302,10 @@ export async function PATCH(
       // RETURNED QUANTITY
       // =================================================
 
-      const returnedQty = Math.round(Number(incoming.returnedQuantity));
-
-      const expectedQty = Math.round(Number(productLine.quantity));
+      const returnedQty=validateQuantity(incoming.returnedQuantity??incoming.pickedQuantity,"Returned quantity");
+      if(incoming.pickedQuantity!==undefined&&validateQuantity(incoming.pickedQuantity,"Picked quantity")!==returnedQty)
+        throw new Error("Picked and returned quantities must agree");
+      const expectedQty=validateQuantity(productLine.quantity,"Expected quantity");
 
       if (!Number.isInteger(returnedQty) || returnedQty < 0 || !Number.isInteger(expectedQty) || expectedQty < 0) {
         throw new Error("Invalid credit memo quantities");
@@ -327,86 +334,9 @@ export async function PATCH(
       const price = Number(productLine.actualCost || 0);
       calculateTotalCents += returnedQty * Math.round(price * 100);
 
-      // =================================================
-      // NO INVENTORY MOVEMENT IF ZERO
-      // =================================================
-
-      if (returnedQty <= 0) {
-        continue;
-      }
-
-      // =================================================
-      // INVENTORY QUERY
-      // =================================================
-
-      const inventoryQuery: any = {
-        product:
-          productId,
-      };
-
-      if (isForeignInventory) {
-        inventoryQuery.location = inventoryLocation;
-      }
-
-      // =================================================
-      // CREDIT MEMO INVENTORY MOVEMENT
-      //
-      // Customer -> Driver
-      //
-      // Therefore returned inventory becomes:
-      //
-      // onRouteInventory
-      // =================================================
-
-      if (isForeignInventory) {
-
-        // Foreign locations may legitimately need a new
-        // inventory record if this product has never been
-        // represented at that location before.
-
-        await InventoryModel.findOneAndUpdate(
-          inventoryQuery,
-          {
-            $inc: {
-              onRouteInventory:
-                returnedQty,
-            },
-            $setOnInsert: {
-              location:
-                inventoryLocation,
-              product:
-                productId,
-            },
-          },
-          {
-            session,
-            new: true,
-            upsert: true,
-            setDefaultsOnInsert:
-              true,
-          }
-        );
-      } else {
-        // Phoenix inventory should already exist.
-        const result =
-          await InventoryModel.updateOne(
-            inventoryQuery,
-            {
-              $inc: {
-                onRouteInventory:
-                  returnedQty,
-              },
-            },
-            {
-              session,
-            }
-          );
-
-        if (result.matchedCount === 0) {
-          throw new Error(`Inventory record not found for product ${productId} in Phoenix`);
-        }
-      }
     }
+    await applyCreditMemoDelta({before:[],after:creditMemo.products,location:inventoryLocation,session});
+    creditMemo.inventoryMovementScope="warehouse";
 
     // ==================================================
     // CREDIT MEMO TOTAL

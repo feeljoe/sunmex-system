@@ -1,79 +1,26 @@
-import { connectToDatabase } from "@/lib/db";
-import CreditMemo from "@/models/CreditMemo";
-import ProductInventory from "@/models/ProductInventory";
-import mongoose from "mongoose";
-import { NextResponse } from "next/server";
+// Compatibility endpoint: individual returns must obey the same scope,
+// quantities, lot movements and transaction guards as bulk reconciliation.
+import {PATCH as completeBulk} from "../bulk-complete/route";
+import {getWarehouseReturnsAccess} from "@/lib/warehouse/returnsAccess";
+import {validateQuantity} from "@/lib/inventory/validateQuantity";
+import {NextResponse} from "next/server";
 
-export async function PATCH(req: Request) {
-  const session = await mongoose.startSession();
-  session.startTransaction();
-
-  try {
-    await connectToDatabase();
-    const body = await req.json();
-
-    const {
-      creditMemoId,
-      products, // Array of { productId, pickedQuantity, warehouseVerifiedQuantity, returnReason }
-      warehouseUser,
-      driverSignature,
-      warehouseSignature,
-    } = body;
-
-    // 1. Process Inventory
-    for (const p of products) {
-      const pickedQty = Number(p.pickedQuantity) || 0;
-      const verifiedQty = Number(p.warehouseVerifiedQuantity) || 0;
-
-      const invUpdate: any = {
-        $inc: {
-          onRouteInventory: -pickedQty, // Clear the truck entirely
-        },
-      };
-
-      // Only add the VERIFIED amount back to current inventory if it's a good return
-      if (p.returnReason === "good return") {
-        invUpdate.$inc.currentInventory = verifiedQty;
-      }
-
-      await ProductInventory.updateOne(
-        { product: p.productId },
-        invUpdate,
-        { session }
-      );
-
-      // 2. Update the verified quantity on the Credit Memo document
-      await CreditMemo.updateOne(
-        { _id: creditMemoId, "products.product": p.productId },
-        {
-          $set: {
-            "products.$.warehouseVerifiedQuantity": verifiedQty,
-          },
-        },
-        { session }
-      );
+export async function PATCH(req:Request){
+  try{
+    const access=await getWarehouseReturnsAccess();
+    if(!access.ok)return access.response;
+    const body=await req.json();
+    if(!Array.isArray(body.products)||!body.products.length)throw new Error("Products are required");
+    const groups=new Map<string,any>();
+    for(const line of body.products){
+      const qty=validateQuantity(line.pickedQuantity,"Picked quantity");
+      const verified=validateQuantity(line.warehouseVerifiedQuantity,"Verified quantity");
+      if(verified>qty||!["good return","credit memo"].includes(line.returnReason))throw new Error("Invalid return quantities or reason");
+      if(!qty)continue;
+      const key=`${line.productId}::${line.returnReason}`;
+      if(groups.has(key))throw new Error("Duplicate product; use the grouped warehouse returns screen");
+      groups.set(key,{sourceType:"creditMemo",inventoryLocation:access.inventoryLocation,productId:line.productId,originalReason:line.returnReason,newReason:line.returnReason,totalPicked:qty,verifiedQuantity:verified});
     }
-
-    // 3. Mark the Credit Memo as completed
-    await CreditMemo.updateOne(
-      { _id: creditMemoId },
-      {
-        warehouseStatus: "completed",
-        receivedBy: warehouseUser,
-        driverSignature,
-        warehouseSignature,
-        warehouseReceivedAt: new Date(),
-      },
-      { session }
-    );
-
-    await session.commitTransaction();
-    return NextResponse.json({ success: true });
-  } catch (error: any) {
-    await session.abortTransaction();
-    console.error("Warehouse receive error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  } finally {
-    session.endSession();
-  }
+    return completeBulk(new Request(req.url,{method:"PATCH",headers:req.headers,body:JSON.stringify({creditMemoIds:[body.creditMemoId],aggregatedProducts:[...groups.values()],driverSignature:body.driverSignature,warehouseSignature:body.warehouseSignature})}));
+  }catch(e:any){return NextResponse.json({error:e.message??"Unable to complete return"},{status:400});}
 }

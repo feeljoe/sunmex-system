@@ -6,6 +6,8 @@ import { connectToDatabase } from "@/lib/db";
 import CreditMemo from "@/models/CreditMemo";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import {applyCreditMemoDelta,creditMemoUsesWarehouse,strictLocation} from "@/lib/inventory/creditMemoMovement";
+import Route from "@/models/Route";
 
 export async function PATCH(
   req: Request,
@@ -49,6 +51,8 @@ export async function PATCH(
         throw new Error("Credit memo not found");
       }
       // Prevent editing if already received or cancelled
+    if(creditMemo.status==="cancelled"||creditMemo.paymentProcessed)throw new Error("Cancelled or applied credit memos cannot be edited");
+    if(!isAdmin&&String(creditMemo.createdBy)!==String(user.user.id))throw new Error("Access denied");
     if (creditMemo.status !== "pending" && !isAdmin) {
       throw new Error("Only pending credit memos can be edited");
     }
@@ -57,6 +61,7 @@ export async function PATCH(
     }
 
     const existingLines = creditMemo.products;
+    const usedLines = new Set<string>();
     const updatedProducts = products.map((p: any) => {
       if(!p.product || !mongoose.Types.ObjectId.isValid(p.product)) {
         throw new Error("Invalid product ID");
@@ -69,7 +74,16 @@ export async function PATCH(
       if(!Number.isFinite(actualCost) || actualCost < 0) {
         throw new Error("Invalid product price");
       }
-      const existingLine = p.creditMemoLineId ? existingLines.find((line: any) => line._id.toString() === p.creditMemoLineId.toString()) : undefined;
+      const sameProduct = existingLines.filter((line:any)=>String(line.product)===String(p.product));
+      if (!p.creditMemoLineId && sameProduct.length>1) throw new Error("Ambiguous credit memo line; reopen the editor");
+      const existingLine = p.creditMemoLineId ? existingLines.find((line:any)=>String(line._id)===String(p.creditMemoLineId)) : sameProduct[0];
+      if (p.creditMemoLineId && !existingLine) throw new Error("Credit memo line no longer exists");
+      if (existingLine) {
+        const key=String(existingLine._id);
+        if (usedLines.has(key)) throw new Error("Duplicate credit memo line");
+        usedLines.add(key);
+        if (String(existingLine.product)!==String(p.product)) throw new Error("Remove the original line and add a new product instead");
+      }
       const pickedQuantity = isAdmin && p.pickedQuantity !== undefined ? Number(p.pickedQuantity) : Number(existingLine?.pickedQuantity ?? 0);
       const returnedQuantity = isAdmin && p.returnedQuantity !== undefined ? Number(p.returnedQuantity) : Number(existingLine?.returnedQuantity ?? 0);
       if(!Number.isSafeInteger(pickedQuantity) || !Number.isSafeInteger(returnedQuantity) || pickedQuantity < 0  || returnedQuantity < 0) {
@@ -91,12 +105,22 @@ export async function PATCH(
         returnReason: p.returnReason ?? existingLine?.returnReason,
         condition: p.condition ?? existingLine?.condition,
         expirationDate: p.expirationDate ? new Date(p.expirationDate) : existingLine?.expirationDate ?? undefined,
+        ...(existingLine ? {lotAllocations:existingLine.lotAllocations,lotResolutionStatus:existingLine.lotResolutionStatus,warehouseRestockLotAllocations:existingLine.warehouseRestockLotAllocations} : {}),
       };
     });
     let total = 0;
     const subtotal = updatedProducts.reduce((sum: number, p:any) => sum + (p.quantity * p.actualCost), 0);
     if(creditMemo.status === "received") {
       total = updatedProducts.reduce((sum: number, p: any) => sum + (p.pickedQuantity * p.actualCost), 0);
+    }
+    if(creditMemo.status==="received"){
+      const route=creditMemo.routeAssigned?await Route.findById(creditMemo.routeAssigned).select("type").session(session).lean():null;
+      if(!creditMemoUsesWarehouse(creditMemo)||(!creditMemo.inventoryMovementScope&&route?.type==="vendor"))
+        throw new Error("Route-stock credit memos require a separate inventory correction");
+      const raw=await CreditMemo.findById(id).select("inventoryLocation").session(session).lean();
+      const inventoryLocation=strictLocation(raw?.inventoryLocation);
+      await applyCreditMemoDelta({before:[...existingLines],after:updatedProducts,location:inventoryLocation,session});
+      creditMemo.inventoryMovementScope="warehouse";
     }
     creditMemo.client = client;
     creditMemo.products = updatedProducts;
@@ -117,7 +141,7 @@ export async function PATCH(
     return NextResponse.json(result);
 
   } catch (err: any) {
-    await session.abortTransaction();
+    if(session.inTransaction())await session.abortTransaction();
     console.error("Credit memo update error: ", err);
 
     return NextResponse.json(

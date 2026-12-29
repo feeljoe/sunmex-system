@@ -6,6 +6,7 @@ import { NextResponse } from "next/server";
 
 import User from "@/models/User";
 import Avatar from "@/models/Avatar";
+import { parsePersona } from "@/lib/avatar/persona";
 
 export async function PATCH(req: Request) {
   try {
@@ -21,6 +22,15 @@ export async function PATCH(req: Request) {
     await connectToDatabase();
 
     const body = await req.json();
+    if (!body || typeof body !== "object" || Array.isArray(body)) return NextResponse.json({error:"Invalid avatar request"},{status:400});
+    if (body.mode === "personal") {
+      const personalAvatar = parsePersona(body.personalAvatar);
+      if (!personalAvatar) return NextResponse.json({error:"Invalid personal avatar configuration"},{status:400});
+      const updated=await User.updateOne({_id:session.user.id},{$set:{avatarMode:"personal",personalAvatar}});
+      if(updated.matchedCount!==1)return NextResponse.json({error:"User not found"},{status:404});
+      return NextResponse.json({success:true});
+    }
+    if(body.mode!==undefined&&body.mode!=="catalog")return NextResponse.json({error:"Invalid avatar mode"},{status:400});
     const { avatarId } = body;
 
     // null means reset to initials.
@@ -58,6 +68,7 @@ export async function PATCH(req: Request) {
       {
         $set: {
           avatar: avatarId,
+          avatarMode: "catalog",
         },
       }
     );

@@ -80,7 +80,7 @@ export default function CloseCreditMemosModal({
                             {creditMemos.length === 1 ? "" : "s"}
                         </h2>
                         <p className="text-sm text-gray-500">
-                            Review the items and confirm the returned quantities
+                            Accounting-only closure. Sellable good returns must be received and reconciled through Warehouse Returns.
                         </p>
                     </div>
                     <button

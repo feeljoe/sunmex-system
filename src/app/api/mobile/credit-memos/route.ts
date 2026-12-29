@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import CreditMemo from "@/models/CreditMemo";
-import jwt from "jsonwebtoken";
+import { verifyActiveBearer } from "@/lib/accountAccess";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import CounterCreditMemo from "@/models/CounterCreditMemo";
 import Route from "@/models/Route";
 import mongoose from "mongoose";
+import {validateQuantity} from "@/lib/inventory/validateQuantity";
+import User from "@/models/User";
+import {strictLocation} from "@/lib/inventory/creditMemoMovement";
 import { DateTime } from "luxon";
 
 // Extract user from JWT (Mobile) OR Session (Web)
@@ -18,10 +21,7 @@ async function getUser(req: Request) {
     const token = authHeader.split(" ")[1];
     try {
       // Decode the JWT. (Make sure this secret matches the one used in your login route)
-      const decoded = jwt.verify(
-        token, 
-        process.env.JWT_SECRET || process.env.NEXTAUTH_SECRET as string
-      ) as any;
+      const { claims: decoded } = await verifyActiveBearer(token, (process.env.JWT_SECRET || process.env.NEXTAUTH_SECRET)!);
 
       if (decoded && ["admin", "driver", "vendor"].includes(decoded.role)) {
         // Map _id to id if your JWT uses MongoDB's _id
@@ -44,7 +44,7 @@ async function getUser(req: Request) {
     throw new Error("Unauthorized");
   }
 
-  return user;
+  return {...user,userId:user.id};
 }
 
 export async function GET(req: Request) {
@@ -93,7 +93,7 @@ export async function GET(req: Request) {
 
     return NextResponse.json({ items: memos, total });
   } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: err.message }, { status: err.message === "Unauthorized" ? 401 : 500 });
   }
 }
 
@@ -112,6 +112,13 @@ export async function POST(req: Request) {
     // 1. Get the Route for numbering (Pass session for transaction safety)
     const route = await Route.findOne({ user: user.userId }).session(session);
     if (!route) throw new Error("Route not found");
+    if(!["pending","received"].includes(status)||!Array.isArray(products)||!products.length)throw new Error("Invalid credit memo status or products");
+    if(status==="received"&&!directSaleId&&route.type!=="vendor"&&route.type!=="onRoute")
+      throw new Error("Receive driver credit memos through the warehouse receipt endpoint");
+    for(const p of products)validateQuantity(p.quantity,"Credit memo quantity",{allowZero:false});
+    const actor=await User.findById(user.userId).select("location").session(session).lean();
+    const inventoryLocation=strictLocation(actor?.location);
+
 
     // 2. Generate the Smart CRM Number
     const counter = await CounterCreditMemo.findOneAndUpdate(
@@ -135,6 +142,8 @@ export async function POST(req: Request) {
           subtotal: subtotal,
           total: total,
           status: status, // "pending" or "received"
+          inventoryLocation,
+          ...(status==="received"?{inventoryMovementScope:"route"}:{}),
           
           directSale: directSaleId ? new mongoose.Types.ObjectId(directSaleId) : undefined,
           
@@ -198,7 +207,7 @@ export async function POST(req: Request) {
   } catch (error: any) {
     await session.abortTransaction();
     console.error("POST CreditMemo error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: error.message }, { status: error.message === "Unauthorized" ? 401 : 500 });
   } finally {
     session.endSession();
   }

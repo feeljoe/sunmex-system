@@ -1,3 +1,6 @@
+import {validateInventoryLineSet} from "@/lib/inventory/completeLineSet";
+import {validateQuantity} from "@/lib/inventory/validateQuantity";
+import {mobileAccountAllowed} from "@/lib/mobileAuth";
 import {
   connectToDatabase,
 } from "@/lib/db";
@@ -45,6 +48,7 @@ export async function PATCH(
   }
 ) {
 
+  if(!await mobileAccountAllowed(req))return NextResponse.json({error:"Unauthorized"},{status:401});
   await connectToDatabase();
 
 
@@ -182,6 +186,7 @@ export async function PATCH(
     // ==================================================
     // APPLY DRIVER COUNTS TO PREORDER
     // ==================================================
+    validateInventoryLineSet(preorder.products,products,true);
 
     for (
       const line of preorder.products
@@ -231,13 +236,9 @@ export async function PATCH(
 
       if (update) {
 
-        line.deliveredQuantity =
-          Math.round(
-            Number(
-              update.deliveredQuantity ||
-              0
-            )
-          );
+        line.deliveredQuantity = validateQuantity(update.deliveredQuantity,"Delivered quantity");
+        if(line.deliveredQuantity < validateQuantity(line.pickedQuantity,"Picked quantity") && !["damaged","missing","returned"].includes(update.deviationReason))
+          throw new Error("A valid deviation reason is required for undelivered products");
 
 
         line.deviationReason =
@@ -246,12 +247,7 @@ export async function PATCH(
 
       } else {
 
-        // If the driver did not send this line,
-        // consider it zero delivered rather than
-        // retaining stale data.
-
-        line.deliveredQuantity =
-          0;
+        throw new Error("Missing delivery count for product");
 
       }
 
@@ -472,7 +468,7 @@ export async function PATCH(
       // =================================================
 
       if (!hasPickedAllocations && pickedQty > 0) {
-        if (!ALLOW_LEGACY_PREORDER_DELIVERY) {
+        if (!ALLOW_LEGACY_PREORDER_DELIVERY || Number(preorder.lotTrackingVersion??0)>0) {
           throw new Error(
             `Preorder ${preorder.number}: ${productName} ` +
             "has no picked lot allocations. " +

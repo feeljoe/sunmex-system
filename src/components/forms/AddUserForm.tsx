@@ -23,7 +23,9 @@ export function AddUserForm({ onSuccess }: { onSuccess?: () => void }) {
     userRole: 'vendor',
     username: '',
     password: '',
-    route: '' as string | ''
+    route: '' as string | '',
+    isActive: true,
+    payrollEnabled: true
   });
   const routes = useFetch<{ _id: string; routeNumber: string }>("/api/routes");
 
@@ -55,6 +57,8 @@ export function AddUserForm({ onSuccess }: { onSuccess?: () => void }) {
           {routes.map(r => <option key={r._id} value={r._id}>{r.routeNumber}</option>)}
         </select>
       </div>
+      <label className="flex gap-2"><input type="checkbox" checked={form.isActive} onChange={e=>setForm(p=>({...p,isActive:e.target.checked}))}/>Active account</label>
+      <label className="flex gap-2"><input type="checkbox" checked={form.payrollEnabled} onChange={e=>setForm(p=>({...p,payrollEnabled:e.target.checked}))}/>Include in payroll</label>
       <button className='bg-blue-600 text-white px-4 py-2 rounded shadow'>Save User</button>
     </form>
   );

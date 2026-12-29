@@ -4,7 +4,7 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import Users from "@/models/User";
 import { connectToDatabase } from "./db";
 import { NextRequest } from "next/server";
-import jwt from "jsonwebtoken";
+import {accountSessionValid,verifyActiveBearer} from "./accountAccess";
 
 export const authOptions: NextAuthOptions = {
   providers: [
@@ -23,7 +23,7 @@ export const authOptions: NextAuthOptions = {
         
         const user = await Users.findOne({ username: credentials.username.toLocaleLowerCase() });
         
-        if (!user) return null;
+        if (!user || user.isActive === false) return null;
         
         const isValid = await verifyPassword(
         credentials.password,
@@ -37,6 +37,7 @@ export const authOptions: NextAuthOptions = {
         username: user.username,
         role: user.userRole,
         location: user.location,
+        authVersion: user.authVersion ?? 0,
         };
         }             
     }),
@@ -49,6 +50,16 @@ export const authOptions: NextAuthOptions = {
         token.id = user.id;
         token.role = (user as any).role;
         token.location = (user as any).location;
+        token.authVersion = (user as any).authVersion ?? 0;
+      } else {
+        // NextAuth v4 clears an invalid JWT session when this callback throws.
+        await connectToDatabase();
+        const id = token.id ?? token.userId ?? token.sub;
+        if(typeof id!=="string"||!/^[a-f0-9]{24}$/i.test(id))throw new Error("Invalid session");
+        const current = await Users.findById(id).select("isActive authVersion userRole location").lean();
+        if (!accountSessionValid(current,token.authVersion)) throw new Error("Inactive or revoked account");
+        token.role=current!.userRole;
+        token.location=current!.location;
       }
       return token;
     },
@@ -94,23 +105,13 @@ export async function hashPassword(plainPassword: string, saltRounds = 10): Prom
   return bcrypt.hash(plainPassword, salt);
 }
 
-export function getUserFromRequest(req: NextRequest) {
+export async function getUserFromRequest(req: NextRequest) {
   try {
     const authHeader = req.headers.get("authorization");
-
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return null;
-    }
-
-    const token = authHeader.split(" ")[1];
-
-    const decoded = jwt.verify(token, process.env.JWT_SECRET!) as {
-      userId: string;
-      role: string;
-    };
-
-    return decoded;
-  } catch (error) {
+    if (!authHeader?.startsWith("Bearer ")) return null;
+    const {claims}=await verifyActiveBearer(authHeader.slice(7),process.env.JWT_SECRET!);
+    return claims;
+  } catch {
     return null;
   }
 }

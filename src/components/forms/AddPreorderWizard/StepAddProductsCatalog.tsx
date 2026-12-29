@@ -11,7 +11,7 @@ type Props = {
     onComplete: () => void;
     preorderId?: string;
 };
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 200;
 function CatalogImage({ src, alt }: { src: string | null; alt: string; }) {
     const [failed, setFailed] = useState(false);
     useEffect(() => {
@@ -90,6 +90,7 @@ export default function StepAddProductsCatalog({
                     page: String(page),
                     limit: String(PAGE_SIZE),
                     catalogActiveOnly: "true",
+                    availableOnly: "true",
                 });
                 if(preorderId) {
                     params.set("preorderId", preorderId);
@@ -208,13 +209,14 @@ export default function StepAddProductsCatalog({
                 undefined, { sensitivity: "base" }
             );
         });
-        const result = new Map<string, any[]>();
+        const result = new Map<string, {name:string;products:any[];uncategorized:boolean}>();
         for (const inv of sorted) {
-            const brand = inv.product?.brand?.name ?? "No Brand";
-            if (!result.has(brand)) result.set(brand, []);
-            result.get(brand)!.push(inv);
+            const category=inv.product?.productType;
+            const key=category?._id?String(category._id):"uncategorized";
+            if(!result.has(key))result.set(key,{name:category?.name??"Uncategorized",products:[],uncategorized:!category?._id});
+            result.get(key)!.products.push(inv);
         }
-        return [...result.entries()];
+        return [...result.entries()].sort(([id,a],[idB,b])=>Number(a.uncategorized)-Number(b.uncategorized)||a.name.localeCompare(b.name,undefined,{sensitivity:"base"})||id.localeCompare(idB));
     }, [pricedInventory]);
 
     const selectedById = useMemo(() => new Map(products.map((p) => [String(p.inventoryId), p])), [products]);
@@ -383,18 +385,18 @@ export default function StepAddProductsCatalog({
                         No products found.
                     </div>
                 )}
-                {!loading && !error && grouped.map(([brand, brandProducts]) => (
-                    <section key={brand} className="space-y-1">
+                {!loading && !error && grouped.map(([categoryId, category]) => (
+                    <section key={categoryId} className="space-y-1">
                         <div className="sticky top-0 z-10 bg-gray-200 p-2 shadow-sm">
                             <h3 className="text-sm font-black capitalize text-gray-900">
-                                {brand?.toLowerCase()}
+                                {category.name}
                                 <span className="ml-2 text-xs font-normal text-gray-500">
-                                    ({brandProducts.length})
+                                    ({category.products.length})
                                 </span>
                             </h3>
                         </div>
                         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-8 min-[1900px]:grid-cols-10 p-2">
-                            {brandProducts.map((inv) => {
+                            {category.products.map((inv) => {
                                 const product = inv.product ?? {};
                                 const stock = Math.max(0, Math.floor(Number(inv.currentInventory ?? 0)));
                                 const soldOut = stock === 0;

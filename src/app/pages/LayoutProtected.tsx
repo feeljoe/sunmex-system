@@ -138,7 +138,9 @@ export default function AppLayout({
           {avatarOpen && (
             <AvatarSelector
             name={profile.name}
-            currentAvatar={profile.avatar} 
+            currentAvatar={profile.avatar}
+            currentMode={profile.avatarMode}
+            personalAvatar={profile.personalAvatar}
             onClose={() => setAvatarOpen(false)}
             />
           )}

@@ -37,6 +37,8 @@ export default function AddUserWizard({ onSuccess }: { onSuccess?: () => void })
     phoneNumber: "",
     password: "",
     location: "",
+    isActive: true,
+    payrollEnabled: true,
 });
   
 
@@ -76,6 +78,8 @@ export default function AddUserWizard({ onSuccess }: { onSuccess?: () => void })
             email: form.email,
             phoneNumber: form.phoneNumber,
             password: form.password,
+            isActive: form.isActive,
+            payrollEnabled: form.payrollEnabled,
         };
         if(form.location){
           payload.location = form.location;
@@ -101,6 +105,8 @@ export default function AddUserWizard({ onSuccess }: { onSuccess?: () => void })
             phoneNumber: "",
             password: "",
             location: "",
+            isActive: true,
+            payrollEnabled: true,
           });
           setStep(1);
     }

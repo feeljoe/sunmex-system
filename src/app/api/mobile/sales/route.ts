@@ -139,6 +139,6 @@ export async function GET(req: Request) {
         });
     } catch (error: any) {
         console.error("MOBILE SALES BATCH ERROR: ", error);
-        return NextResponse.json({ error: error.message || "Internal Server Error"}, {status: 500 });
+        return NextResponse.json({ error: error.message || "Internal Server Error"}, {status: error.message === "Unauthorized" ? 401 : 500 });
     }
 }

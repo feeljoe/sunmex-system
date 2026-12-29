@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
-import jwt from "jsonwebtoken";
+import { verifyActiveBearer } from "@/lib/accountAccess";
 import { authOptions, getUserFromRequest } from "@/lib/auth";
 import { connectToDatabase } from "@/lib/db";
 import CompanySettings from "@/models/CompanySettings";
@@ -15,10 +15,7 @@ async function getUser(req: Request) {
     const token = authHeader.split(" ")[1];
     try {
       // Decode the JWT. (Make sure this secret matches the one used in your login route)
-      const decoded = jwt.verify(
-        token, 
-        process.env.JWT_SECRET || process.env.NEXTAUTH_SECRET as string
-      ) as any;
+      const { claims: decoded } = await verifyActiveBearer(token, (process.env.JWT_SECRET || process.env.NEXTAUTH_SECRET)!);
 
       if (decoded && ["admin", "driver", "vendor"].includes(decoded.role)) {
         // Map _id to id if your JWT uses MongoDB's _id
@@ -41,7 +38,7 @@ async function getUser(req: Request) {
     throw new Error("Unauthorized");
   }
 
-  return user;
+  return {...user,userId:user.id};
 }
 
 export async function GET(req: Request) {
@@ -53,7 +50,7 @@ export async function GET(req: Request) {
         
         const settings = await CompanySettings.findOne({
             key: "main",
-        }).lean();
+        }).select("-payrollSchedules -payrollRevision").lean();
         
         return NextResponse.json(
             settings ?? {
@@ -190,7 +187,7 @@ export async function GET(req: Request) {
               upsert: true,
               runValidators: true,
             }
-          ).lean();
+          ).select("-payrollSchedules -payrollRevision").lean();
       
           return NextResponse.json({
             success: true,

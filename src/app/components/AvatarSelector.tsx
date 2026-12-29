@@ -7,6 +7,8 @@ import {
 } from "react";
 
 import { useRouter } from "next/navigation";
+import PersonaEditor from "./PersonaEditor";
+import { defaultPersona, type Persona } from "@/lib/avatar/persona";
 
 import {
   XMarkIcon,
@@ -30,12 +32,16 @@ interface AvatarSelectorProps {
     imageUrl: string;
   } | null;
 
+  currentMode: "catalog" | "personal";
+  personalAvatar: Persona | null;
   onClose: () => void;
 }
 
 export default function AvatarSelector({
   name,
   currentAvatar,
+  currentMode,
+  personalAvatar,
   onClose,
 }: AvatarSelectorProps) {
 
@@ -49,6 +55,10 @@ export default function AvatarSelector({
     currentAvatar?.id ?? null
   );
 
+  const [mode,setMode]=useState(currentMode);
+  const [draft,setDraft]=useState<Persona>(personalAvatar??defaultPersona);
+  const [catalogError,setCatalogError]=useState("");
+  const changed = mode!==currentMode || (mode==="personal" ? JSON.stringify(draft)!==JSON.stringify(personalAvatar) : selected!==(currentAvatar?.id??null));
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -114,7 +124,7 @@ export default function AvatarSelector({
 
       } catch (err) {
         if (!controller.signal.aborted) {
-          setError(
+          setCatalogError(
             err instanceof Error
               ? err.message
               : "Unable to load avatars"
@@ -141,8 +151,8 @@ export default function AvatarSelector({
 
     if (
       saving ||
-      loading ||
-      selected === (currentAvatar?.id ?? null)
+      (mode==="catalog" && loading) ||
+      !changed
     ) {
       return;
     }
@@ -161,9 +171,7 @@ export default function AvatarSelector({
             "Content-Type": "application/json",
           },
 
-          body: JSON.stringify({
-            avatarId: selected,
-          }),
+          body: JSON.stringify(mode==="personal"?{mode,personalAvatar:draft}:{mode,avatarId:selected}),
         }
       );
 
@@ -237,7 +245,7 @@ export default function AvatarSelector({
               id="avatar-selector-title"
               className="text-xl font-bold text-gray-800"
             >
-              Choose your avatar
+              Your avatar
             </h2>
 
             <p className="text-sm text-gray-500">
@@ -263,10 +271,14 @@ export default function AvatarSelector({
 
         </div>
 
+        <div className="grid shrink-0 grid-cols-2 gap-1 border-b bg-gray-50 p-2">
+          {([["catalog","Choose avatar"],["personal","Create avatar"]] as const).map(([key,label])=><button key={key} type="button" disabled={saving} aria-pressed={mode===key} className={`rounded-xl px-3 py-2 text-sm font-semibold ${mode===key?"bg-(--quarteary) text-white":"text-gray-600 hover:bg-white"}`} onClick={()=>{setMode(key);setError("");}}>{label}</button>)}
+        </div>
         {/* SCROLLABLE CONTENT */}
 
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
 
+          {mode==="personal"?<PersonaEditor value={draft} onChange={setDraft} disabled={saving}/>:<>
           {/* SELECTED AVATAR PREVIEW */}
 
           <div
@@ -472,6 +484,8 @@ export default function AvatarSelector({
             </p>
           )}
 
+          {catalogError&&<p role="alert" className="mt-3 text-sm text-red-600">{catalogError}</p>}
+          </>}
           {error && (
 
             <div
@@ -518,9 +532,7 @@ export default function AvatarSelector({
             onClick={saveAvatar}
 
             disabled={
-              loading ||
-              saving ||
-              selected === (currentAvatar?.id ?? null)
+              (mode==="catalog"&&loading) || saving || !changed
             }
 
             className="

@@ -243,6 +243,7 @@ export async function POST(req: Request) {
       nextNumber = `INV-001-${1000 + counter.seq}`;
     }
     // PREP PRODUCTS
+    if(!Array.isArray(body.products))throw new Error("Products are required");
     const productsToSave = body.products.map((p: any) => ({
       productInventory: p.productInventory,
       inventoryModel: inventoryModelName,
@@ -254,6 +255,9 @@ export async function POST(req: Request) {
       actualCost: p.effectiveUnitPrice ?? p.unitPrice ?? 0,
     }));
 
+    if (!productsToSave.length || new Set(productsToSave.map((p:any)=>String(p.productInventory))).size!==productsToSave.length) {
+      throw new Error("At least one product is required; duplicate inventory lines are not allowed");
+    }
     // Inventory prevalidation
     const failedItems: any[] = [];
     let total = 0;

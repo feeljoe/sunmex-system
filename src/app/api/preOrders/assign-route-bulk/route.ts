@@ -23,6 +23,7 @@ function addBusinessDays(date: Date, days: number): DateTime {
 export async function PATCH(req: Request) {
   await connectToDatabase();
   const session = await getServerSession(authOptions);
+  if(!session?.user?.id||session.user.role!=="admin")return NextResponse.json({error:"Forbidden"},{status:403});
   try {
     const {
       routeId,
@@ -34,7 +35,7 @@ export async function PATCH(req: Request) {
 
     if (
       !routeId ||
-      (!Array.isArray(preorderIds) && !Array.isArray(creditMemoIds))
+      (!Array.isArray(preorderIds) || !Array.isArray(creditMemoIds))
     ) {
       return NextResponse.json(
         { error: "Invalid payload" },
@@ -61,7 +62,9 @@ export async function PATCH(req: Request) {
         _id: { $in: preorderIds },
       }).populate("client");
 
+      if(preorders.length!==new Set(preorderIds).size||preorders.some((po:any)=>!["pending","assigned","ready"].includes(po.status)))return NextResponse.json({error:"One or more preorders are closed or missing"},{status:409});
       for (const preorder of preorders) {
+        const previousStatus=preorder.status;
         const newStatus =
           preorder.status === "ready"
             ? preorder.status
@@ -86,7 +89,8 @@ export async function PATCH(req: Request) {
           preorder.deliveryDate = selectedDelivery.startOf("day").toUTC().toJSDate();
         }
 
-        await preorder.save();
+        const updated=await PreOrder.updateOne({_id:preorder._id,status:previousStatus},{$set:{routeAssigned:preorder.routeAssigned,status:newStatus,position:preorder.position,warehouseAssigned:preorder.warehouseAssigned,deliveryDate:preorder.deliveryDate,updatedBy:preorder.updatedBy,updatedAt:preorder.updatedAt}});
+        if(updated.matchedCount!==1)return NextResponse.json({error:"Preorder status changed; refresh and retry"},{status:409});
         assignedPreorders++;
 
         const clientId =
@@ -98,6 +102,7 @@ export async function PATCH(req: Request) {
         const pendingCreditMemo = await CreditMemo.findOne({
           client: clientId,
           status: "pending",
+          inventoryLocation:preorder.inventoryLocation,
           routeAssigned: { $exists: false },
         });
 
@@ -121,6 +126,7 @@ export async function PATCH(req: Request) {
         _id: { $in: creditMemoIds },
       });
 
+      if (creditMemos.length!==new Set(creditMemoIds).size || creditMemos.some((cm:any)=>cm.status!=="pending")) return NextResponse.json({error:"One or more credit memos are not pending or are missing"},{status:409});
       for (const cm of creditMemos) {
         cm.routeAssigned = route._id;
         cm.updatedBy = session?.user.id;
@@ -139,7 +145,8 @@ export async function PATCH(req: Request) {
           cm.createdAt = pickUpDay.toUTC().toJSDate();
         }
 
-        await cm.save();
+        const moved=await CreditMemo.updateOne({_id:cm._id,status:"pending"},{$set:{routeAssigned:cm.routeAssigned,preorder:cm.preorder,createdAt:cm.createdAt,updatedBy:cm.updatedBy,updatedAt:cm.updatedAt}});
+        if(moved.matchedCount!==1)return NextResponse.json({error:"Credit memo status changed; refresh and retry"},{status:409});
         assignedCreditMemos++;
       }
     }

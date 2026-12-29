@@ -234,6 +234,25 @@ const QuantityAdjustmentSchema = new Schema({
         immutable: true,
     },
 
+    // Structured evidence for new current-inventory requests.
+    // Optional at schema level so existing records remain readable.
+    requestReasonCode: {
+        type: String,
+        enum: ["physicalCount", "damagedProduct", "productExpired"],
+        immutable: true,
+    },
+
+    requestEvidenceImageUrl: {
+        type: String,
+        trim: true,
+        immutable: true,
+    },
+
+    requestExpirationDate: {
+        type: String,
+        immutable: true,
+    },
+
     // Original allocation reconciliation
 
     requestAllocationSnapshot: {

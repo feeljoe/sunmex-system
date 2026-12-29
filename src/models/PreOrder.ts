@@ -120,6 +120,7 @@ const PreorderSchema = new Schema(
       syncedAt: { type: Date },
       error: { type: String },
     },
+    lotTrackingVersion: {type:Number,default:0},
     warehouseReturnProcessed: { type: Boolean, default: false },
     cogs: { type: Number, default: 0 },
     location: {

@@ -155,13 +155,15 @@ export function PreordersTable({ userRole, userId }: { userRole: string, userId:
 
   const cancelPreorder = async (reason: string) => {
     if (!selectedPreorder2) return;
+    const advanced=["ready","delivered"].includes(selectedPreorder2.status);
+    if(advanced&&!window.confirm("Confirm all affected picked or delivered products are physically back in the original warehouse. Cancellation will restore stock."))return;
     setSubmitStatus("loading");
     setMessage("Cancelling Preorder...");
     try {
       const res = await fetch(`/api/preOrders/${selectedPreorder2._id}/cancel`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason }),
+        body: JSON.stringify({ reason, confirmInventoryCorrection:advanced }),
       });
       if (!res.ok) {
         const err = await res.json();
@@ -631,7 +633,7 @@ export function PreordersTable({ userRole, userId }: { userRole: string, userId:
                         ) : <td colSpan={2} className="text-center">-</td>}
                       </>
                     }
-                    {it.status !== "cancelled" && it.paymentStatus !== "paid" ? (
+                    {it.status !== "cancelled" && it.paymentStatus !== "paid" && (userRole==="admin"||!["ready","delivered"].includes(it.status)) ? (
                       <td className="p-2 text-center">
                         <button className='text-red-800 bg-red-400 p-2 rounded-xl cursor-pointer hover:bg-red-800 hover:text-white transition-all duration:500' onClick={(e) => { e.stopPropagation(); setSelectedPreorder2(it); setCancelModalOpen(true); }}>
                           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="size-6"><path strokeLinecap="round" strokeLinejoin="round" d="M18.364 18.364A9 9 0 0 0 5.636 5.636m12.728 12.728A9 9 0 0 1 5.636 5.636m12.728 12.728L5.636 5.636" /></svg>

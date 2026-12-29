@@ -86,6 +86,21 @@ const CompanySettingsSchema = new Schema(
             type: String,
             default: "",
         },
+        payrollSchedules: {
+            type: [{
+                _id: false,
+                start: { type: String, required: true },
+                firstEnd: { type: String, required: true },
+                frequency: { type: String, enum: ["weekly", "biweekly"], required: true },
+                workdays: { type: [Number], required: true },
+                daysUntilPayday: { type: Number, required: true },
+                configuredAt: { type: Date, required: true },
+                configuredBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
+            }],
+            default: [],
+        },
+        // A shared transaction lock for calendar changes and payroll finalization.
+        payrollRevision: { type: Number, default: 0 },
         updatedBy: {
             type: Schema.Types.ObjectId,
             ref: "User",

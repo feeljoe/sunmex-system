@@ -8,6 +8,7 @@ const CreditMemoSchema = new Schema(
     client: { type: Schema.Types.ObjectId, ref: "Client", required: true },
     preorder: { type: Schema.Types.ObjectId, ref: "PreOrder" },
     directSale: { type: Schema.Types.ObjectId, ref: "DirectSale" },
+    inventoryMovementScope: {type:String,enum:["warehouse","route","accountingOnly"]},
     products: [
       {
         product: { type: Schema.Types.ObjectId, ref: "Product" },
@@ -29,6 +30,7 @@ const CreditMemoSchema = new Schema(
           type: [LotAllocationsSchema],
           default: [],
         },
+        warehouseRestockLotAllocations: {type:[LotAllocationsSchema],default:[]},
         lotResolutionStatus: {
           type: String,
           enum: ["pending", "resolved", "unresolved"],

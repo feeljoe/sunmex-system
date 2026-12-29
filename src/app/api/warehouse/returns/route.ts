@@ -28,6 +28,7 @@ export async function GET(req: Request) {
       inventoryLocation: warehouseLocation,
       status: "received",
       directSale: null,
+      inventoryMovementScope:{$nin:["route","accountingOnly"]},
       routeAssigned: {
         $exists: true,
         $ne: null,

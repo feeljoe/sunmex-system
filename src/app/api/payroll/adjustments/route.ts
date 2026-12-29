@@ -1,41 +1,41 @@
-// app/api/payroll/adjustments/route.ts
 import { NextResponse } from "next/server";
-import { connectToDatabase } from "@/lib/db";
 import PayrollAdjustment from "@/models/PayrollAdjustment";
+import User from "@/models/User";
+import { errorResponse,requirePayrollAdmin,payrollTransaction,lockPayrollSettings,readCalendar } from "@/lib/payroll/server";
+import { validateAdjustment } from "@/lib/payroll/adjustmentInput";
+import { adjustmentTargets,appliesToPeriod,timingInput } from "@/lib/payroll/adjustmentSchedule";
 
-export async function GET() {
-  try {
-    await connectToDatabase();
-    // Fetch all pending adjustments and populate the user's name
-    const adjustments = await PayrollAdjustment.find({ processed: false })
-      .populate("user", "firstName lastName")
-      .populate("createdBy")
-      .sort({ createdAt: -1 })
-      .lean();
-
-    return NextResponse.json(adjustments);
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-}
-
-export async function POST(req: Request) {
-  try {
-    await connectToDatabase();
-    const body = await req.json();
-
-    const newAdjustment = await PayrollAdjustment.create({
-      user: body.userId,
-      type: body.type, // 'bonus' or 'deduction'
-      amount: Number(body.amount),
-      reason: body.reason,
-      date: new Date(),
-      processed: false,
-      createdBy: body.adminId, // The user ID making the change
+export async function GET(){
+  try{
+    await requirePayrollAdmin();
+    const calendar=await readCalendar();
+    const targets=adjustmentTargets(calendar.periods,calendar.today);
+    const adjustments:any[]=await PayrollAdjustment.find({deletedAt:null})
+      .select("-editHistory")
+      .populate("user","firstName lastName payrollEnabled isActive")
+      .populate("createdBy","firstName lastName")
+      .sort({createdAt:-1}).lean();
+    const users=await User.find({}).select("firstName lastName payrollEnabled isActive").sort({firstName:1,lastName:1}).lean();
+    const items=adjustments.map(a=>{
+      const next=calendar.periods.find(p=>!p.run&&appliesToPeriod(a,p.start,targets.pending?.start??""));
+      return {...a,nextPeriod:next?{start:next.start,end:next.end}:null,
+        ended:a.recurring===true&&!!a.recurringEndDate&&(a.recurringEndDate<a.targetPeriodStart||!!targets.pending&&a.recurringEndDate<targets.pending.start)};
     });
-
-    return NextResponse.json(newAdjustment, { status: 201 });
-  } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
+    return NextResponse.json({items,users,targets,configured:calendar.schedules.length>0});
+  }catch(e){return errorResponse(e);}
+}
+export async function POST(req:Request){
+  try{
+    const admin=await requirePayrollAdmin();
+    const body=await req.json();
+    const data=await validateAdjustment(body);
+    const adjustment=await payrollTransaction(async session=>{
+      const settings=await lockPayrollSettings(session);
+      const calendar=await readCalendar(session,settings);
+      const timing=timingInput(body,calendar.periods,calendar.today);
+      const [created]=await PayrollAdjustment.create([{...data,...timing,date:new Date(),processed:false,createdBy:admin.id}],{session});
+      return created;
+    });
+    return NextResponse.json(adjustment,{status:201});
+  }catch(e){return errorResponse(e);}
 }
