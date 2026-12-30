@@ -1,7 +1,9 @@
 import mongoose, { type ClientSession } from "mongoose";
 import InventoryReview from "@/models/InventoryReview";
+import { inventoryReviewScope, remainingReviewQuantity, withdrawnPendingQuantity } from "@/utils/inventoryReviews/planning";
 import { getInventoryModel, getInventoryQuery, type InventoryLocation } from "@/utils/inventoryResolver";
 import { assertWholeQuantity, InventoryAdjustmentError } from "./validation";
+import { lotCoverageIssue } from "./lotCoverage";
 import { buildAutomaticPhysicalPlan, type PhysicalPlan, type PhysicalPreview } from "./planPhysicalAdjustment";
 export type { PhysicalPlan } from "./planPhysicalAdjustment";
 
@@ -24,20 +26,21 @@ const dateOf = (v: unknown): Date | null => {
   return d;
 };
 async function getPendingReviewQuantity(productId: unknown, location: InventoryLocation, session: ClientSession) {
-  // The supplied picking API generates InventoryReview only for Phoenix.
-  if (location !== "phoenix") return 0;
-  const reviews = await InventoryReview.find({ product: productId, status: "pending" }).select("quantity").session(session).lean();
+  const reviews = await InventoryReview.find({ ...inventoryReviewScope(location), product: productId, status: "pending" }).select("quantity resolvedQuantity lotWithdrawalVersion").session(session).lean();
   let total = 0;
-  for (const review of reviews) total = add(total, quantity(review.quantity, "Pending review quantity"), "Pending review total");
-  return total;
+  for (const review of reviews) total = add(total, remainingReviewQuantity(review), "Pending review total");
+  return {total,withdrawn:withdrawnPendingQuantity(reviews)};
 }
 
-function makePreview(inventory: any, inventoryId: string, pendingReviewQuantity: number): PhysicalPreview {
+function makePreview(inventory: any, inventoryId: string, pending: {total:number;withdrawn:number}): PhysicalPreview {
+  const coveredInactive = inventory.inactiveInventory-pending.withdrawn;
+  if (!Number.isSafeInteger(coveredInactive)||coveredInactive<0) fail("Inactive inventory is below tracked shortage quantities");
   return {
     inventoryId, snapshotAt: new Date(inventory.updatedAt).toISOString(),
     currentInventory: inventory.currentInventory, inactiveInventory: inventory.inactiveInventory,
     preSavedInventory: inventory.preSavedInventory, onRouteInventory: inventory.onRouteInventory,
-    pendingReviewQuantity,
+    pendingReviewQuantity:pending.total,
+    lotCoveredInactiveQuantity:coveredInactive,
     lots: (inventory.lots ?? []).map((lot: any) => ({
       lotId: String(lot._id), lotNumber: lot.lotNumber ?? "", currentQty: lot.currentQty,
       reservedQty: lot.onRouteReservedQty ?? 0, unitCost: lot.cost ?? null,
@@ -61,7 +64,7 @@ export async function applyPhysicalAdjustment({ inventoryId, productId, inventor
   requestExpirationDate?: string; plan?: unknown; adjustmentNumber: string; adjustmentId: string; session: ClientSession;
 }) {
   if (!session.inTransaction()) throw new InventoryAdjustmentError("Transaction required",500);
-  if (field !== "currentInventory" && field !== "inactiveInventory") throw new InventoryAdjustmentError("Invalid physical inventory field",400);
+  if (field !== "currentInventory") throw new InventoryAdjustmentError("Use Inactive Inventory Reconciliation for inactive inventory",400);
   const Inventory = getInventoryModel(inventoryLocation);
   const inventory: any = await Inventory.findOne({_id:inventoryId, product:productId,...getInventoryQuery(inventoryLocation)}).session(session);
   if (!inventory) throw new InventoryAdjustmentError("Inventory record not found",404);
@@ -93,13 +96,10 @@ export async function applyPhysicalAdjustment({ inventoryId, productId, inventor
     // A manual override specifies lots, not a stale target or a different delta.
     // Each selected lot is checked against the live balance below.
   }
-  if (field === "inactiveInventory") {
-    if (p.mode !== "counterOnly") fail("Inactive inventory has no lot attribution; only verified counter corrections are enabled");
-    if (target < pending) fail(`Inactive inventory cannot fall below ${pending} units in pending InventoryReview records`);
-  }
   const lotAdjustments: any[] = [];
   let costImpact = 0;
   let freeBefore = 0;
+  let lotQuantityDelta = 0;
 
 // Only Current Inventory adjustments require
 // validation of existing lot quantities.
@@ -134,7 +134,6 @@ if (field === "currentInventory") {
   if (p.mode === "counterOnly") {
     if (p.lots.length || p.newLot != null) throw new InventoryAdjustmentError("Counter correction must not include lot movements",400);
   } else {
-    if (field !== "currentInventory") fail("Lot movements are only enabled for Current Inventory");
     let allocated = 0;
     const seen = new Set<string>();
     for (const item of p.lots) {
@@ -171,16 +170,20 @@ if (field === "currentInventory") {
       lotAdjustments.push({lotId,lotNumber,quantityBefore:0,quantityAfter:units,difference:units,reservedBefore:0,reservedAfter:0,unitCost,expirationDate,movementType:"newLot"});
       costImpact += units*unitCost;
     }
-    if (allocated !== Math.abs(delta)) fail(`Lot movements must total exactly ${Math.abs(delta)} units`);
+    if (allocated <= 0 || allocated > Math.abs(delta) || (delta > 0 && allocated !== delta)) fail("Lot movements must be positive and cannot exceed the authorized change; increases must match it exactly");
+    lotQuantityDelta = Math.sign(delta) * allocated;
     if (!Number.isFinite(costImpact)) fail("Lot cost impact is invalid");
   }
   // Conservative: presaved may include already lot-reserved Load Requests.
   // Requiring the full presaved amount as well can block a valid adjustment,
   // but never treats pending preorder inventory as free for removal.
   if (field === "currentInventory") {
-    const freeAfter = freeBefore + (p.mode === "lots" ? delta : 0);
-    const floor = add(target,presaved,"Required unreserved stock");
-    if (!Number.isSafeInteger(freeAfter) || freeAfter < floor) fail(`Insufficient unreserved lot stock after correction (${freeAfter}); conservative minimum is ${floor} (current + presaved). Reconcile lot balances or outstanding reservations first.`);
+    const freeAfter = freeBefore + lotQuantityDelta;
+    const issue = lotCoverageIssue({
+      freeBefore, freeAfter, currentBefore: before, currentAfter: target, presaved,
+      inactiveBefore: inventory.inactiveInventory-pending.withdrawn, inactiveAfter: inventory.inactiveInventory-pending.withdrawn,
+    });
+    if (issue) fail(issue);
   }
   inventory[field]=target;
   await inventory.save({session});

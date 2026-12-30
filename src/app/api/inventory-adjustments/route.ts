@@ -6,7 +6,7 @@ import "@/models/Product";
 import "@/models/Brand";
 import { getInventoryModel, getInventoryModelName, getInventoryQuery } from "@/utils/inventoryResolver";
 import { getInventoryAdjustmentUser, resolveAdjustmentLocation } from "@/utils/inventoryAdjustments/auth";
-import { assertInventoryField, assertWholeQuantity, validateRequestedAdjustment, assertReconciliationRequestAvailable, InventoryAdjustmentError } from "@/utils/inventoryAdjustments/validation";
+import { assertRequestableInventoryField, assertWholeQuantity, validateRequestedAdjustment, assertReconciliationRequestAvailable, InventoryAdjustmentError } from "@/utils/inventoryAdjustments/validation";
 import { loadAllocationInputs } from "@/utils/inventoryAdjustments/loadAllocationInputs";
 import { getInventoryAllocationSnapshot } from "@/utils/inventoryAdjustments/getInventoryAllocationSnapshot";
 import { toAllocationSnapshot } from "@/utils/inventoryAdjustments/toAllocationSnapshot";
@@ -35,8 +35,7 @@ function getRequestEvidence(line: any, field: InventoryField, original: number, 
     };
   }
   if (field !== "currentInventory") {
-    // Existing inactive-inventory workflow remains unchanged.
-    return { requestReason: notes(line.requestReason, "adjustment reason", true) };
+    fail("Use Inactive Inventory Reconciliation for inactive inventory");
   }
 
   const code = line.requestReasonCode as CurrentAdjustmentReason;
@@ -105,12 +104,12 @@ export async function POST(req: Request) {
       const inventoryId = entry.inventoryId.toLowerCase();
       if (seen.has(inventoryId)) fail("Duplicate inventory product");
       seen.add(inventoryId);
-      if (!Array.isArray(entry.adjustments) || !entry.adjustments.length || entry.adjustments.length > 4) fail("Select at least one inventory field per product");
+      if (!Array.isArray(entry.adjustments) || !entry.adjustments.length || entry.adjustments.length > 3) fail("Select at least one inventory field per product");
       const fields = new Set<string>();
       const adjustments = entry.adjustments.map((line: any) => {
         if (!line) fail("Invalid adjustment");
         const field: unknown = line.inventoryField;
-        assertInventoryField(field);
+        assertRequestableInventoryField(field);
         if (fields.has(field)) fail("Duplicate inventory field");
         fields.add(field);
         const original: unknown = line.originalQuantity;
@@ -219,13 +218,13 @@ export async function GET(req: Request) {
     const page = positiveInt(params.get("page"), 1, 100000);
     const limit = positiveInt(params.get("limit"), 25, 100);
     const [docs, total] = await Promise.all([
-      InventoryAdjustment.find(query).select("number status inventoryLocation requestedByName requestedAt reviewedAt approvedByName products.adjustments.inventoryField products.adjustments.requestedDifference products.adjustments.requestedReconciliationQuantity").sort({ requestedAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      InventoryAdjustment.find(query).select("number status inventoryLocation requestedByName requestedAt reviewedAt approvedByName products.adjustments.inventoryField products.adjustments.requestedDifference products.adjustments.requestedReconciliationQuantity products.adjustments.adjustmentType products.adjustments.inactiveReconciliation.restoredQuantity products.adjustments.inactiveReconciliation.chargeAmount").sort({ requestedAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
       InventoryAdjustment.countDocuments(query),
     ]);
     const items = docs.map((doc: any) => {
       const { products, ...rest } = doc;
       const lines = (products ?? []).flatMap((p: any) => p.adjustments ?? []);
-      return { ...rest, productCount: (products ?? []).length, adjustmentCount: lines.length, historicalQuantity: lines.reduce((s: number, l: any) => s + (l.requestedReconciliationQuantity ?? 0), 0), requestedIncrease: lines.reduce((s: number, l: any) => s + Math.max(0, l.requestedDifference), 0), requestedDecrease: lines.reduce((s: number, l: any) => s + Math.max(0, -l.requestedDifference), 0) };
+      return { ...rest, inactiveReconciliation:lines.some((l:any)=>l.adjustmentType==="inactiveReconciliation"), productCount: (products ?? []).length, adjustmentCount: lines.length, historicalQuantity: lines.reduce((s: number, l: any) => s + (l.requestedReconciliationQuantity ?? 0), 0), requestedIncrease: lines.reduce((s: number, l: any) => s + Math.max(0, l.requestedDifference) + (l.inactiveReconciliation?.restoredQuantity ?? 0), 0), requestedDecrease: lines.reduce((s: number, l: any) => s + Math.max(0, -l.requestedDifference), 0) };
     });
     return NextResponse.json({ items, total, page, limit });
   } catch (error) { return errorResponse(error); }

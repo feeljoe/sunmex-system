@@ -3,12 +3,13 @@ import {useEffect,useRef,useState} from "react";
 import {formatCurrency} from "@/utils/format";
 import {SingleDatePicker} from "../ui/SingleDatePicker";
 import type {PeriodSummary} from "@/lib/payroll/calendar";
+import { RefreshButton } from "../ui/RefreshButton";
 
 type Employee={_id:string;firstName:string;lastName:string;payrollEnabled?:boolean;isActive?:boolean};
 type Adjustment={_id:string;processed?:boolean;priorPayrollAcknowledgedAt?:string;processedAt?:string;user?:Employee;type:"bonus"|"deduction";reason:string;amount:number;date:string;targetPeriodStart?:string|null;recurring?:boolean;recurringEndDate?:string|null;lastAppliedPeriod?:string|null;applicationCount?:number;ended?:boolean;nextPeriod?:{start:string;end:string}|null;stoppedAt?:string|null};
 type Targets={pending:PeriodSummary|null;incoming:PeriodSummary|null};
 type Form={userId:string;type:"bonus"|"deduction";amount:string;reason:string;recurring:boolean;targetPeriodStart:string;recurringEndDate:string;editReason:string};
-const input="w-full rounded-lg border bg-white p-2 text-sm";
+const input="w-full rounded-3xl bg-white p-2";
 const display=(iso?:string|null)=>iso?new Date(iso.slice(0,10)+"T12:00:00Z").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric",timeZone:"UTC"}):"—";
 const range=(p?:{start:string;end:string}|null)=>p?`${display(p.start)} – ${display(p.end)}`:"Not scheduled";
 const blank=(target:string):Form=>({userId:"",type:"bonus",amount:"",reason:"",recurring:false,targetPeriodStart:target,recurringEndDate:"",editReason:""});
@@ -71,32 +72,41 @@ export default function BonusesDeductionsTable(_props:{userId:string}){
       form.recurringEndDate>=form.targetPeriodStart&&(!editing?.lastAppliedPeriod||form.recurringEndDate>=editing.lastAppliedPeriod)))&&(!editing||!!form.editReason.trim());
   const options=[targets.pending,targets.incoming].filter((p):p is PeriodSummary=>!!p);
   const formTarget=options.find(p=>p.start===form?.targetPeriodStart);
-  const actions=(a:Adjustment)=><div className="flex flex-wrap gap-2">
-    {<button type="button" disabled={busy||loading} className="rounded-lg bg-blue-100 px-3 py-2 text-xs font-bold text-blue-800" onClick={()=>open(a)}>Edit</button>}
+  const actions=(a:Adjustment)=><div className="flex flex-wrap justify-between">
+    {<button type="button" disabled={busy||loading} className="rounded-2xl bg-blue-100 p-2 text-xs font-bold text-blue-800" onClick={()=>open(a)}>
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="size-6">
+        <path strokeLinecap="round" strokeLinejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10" />
+      </svg>  
+    </button>}
     {a.recurring&&<button type="button" disabled={busy||loading||!targets.pending||a.processed} className="rounded-lg bg-amber-100 px-3 py-2 text-xs font-bold text-amber-900" onClick={()=>{setError("");setEnding(a);setStopBefore(targets.pending?.start??"");}}>End recurring</button>}
-    {<button type="button" disabled={busy||loading} className="rounded-lg bg-red-100 px-3 py-2 text-xs font-bold text-red-800" onClick={()=>{if(window.confirm("Delete this adjustment and cancel any future applications? Previously processed payroll will remain unchanged."))void mutate(`/api/payroll/adjustments/${a._id}`,"DELETE");}}>Delete</button>}
+    {<button type="button" disabled={busy||loading} className="rounded-2xl bg-red-100 p-2 text-xs font-bold text-red-800" onClick={()=>{if(window.confirm("Delete this adjustment and cancel any future applications? Previously processed payroll will remain unchanged."))void mutate(`/api/payroll/adjustments/${a._id}`,"DELETE");}}>
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="size-6">
+        <path strokeLinecap="round" strokeLinejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
+      </svg>
+    </button>}
   </div>;
-  return <div className="flex min-h-0 w-full flex-1 flex-col gap-3 rounded-xl bg-(--secondary) p-3 sm:p-4">
+  return <div className="flex min-h-0 w-full flex-1 flex-col gap-2 rounded-3xl bg-(--secondary) p-2">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div><h2 className="text-lg font-bold">Bonuses & deductions</h2><p className="text-xs text-gray-600">One-time and recurring payroll adjustments</p></div>
-      <div className="flex gap-2"><button type="button" disabled={loading||busy} onClick={()=>void refresh()} className="rounded-lg border bg-white p-2 text-sm font-bold">Refresh</button><button type="button" disabled={!configured||loading||busy||!targets.pending} onClick={()=>open()} className="rounded-lg bg-blue-700 p-2 text-sm font-bold text-white disabled:opacity-50">+ Log adjustment</button></div>
+      <div className="flex gap-2"><RefreshButton onRefresh={()=> refresh()}/><button type="button" disabled={!configured||loading||busy||!targets.pending} onClick={()=>open()} className="rounded-2xl bg-blue-400 text-blue-800 py-2 px-4 font-bold hover:text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer transition-colors">+ Log adjustment</button></div>
     </div>
     {!configured&&!loading&&<p className="rounded-lg bg-amber-50 p-3 text-sm">Configure Payroll Settings before logging new adjustments.</p>}
-    <div className="grid gap-2 sm:grid-cols-2">
-      <div className="rounded-xl bg-white p-3"><p className="text-xs text-gray-500">Pending payroll</p><b>{range(targets.pending)}</b></div>
-      <div className="rounded-xl bg-white p-3"><p className="text-xs text-gray-500">Incoming payroll</p><b>{range(targets.incoming)}</b></div>
-    </div>
-    <div className="flex flex-wrap gap-2">
+     <div className="flex flex-wrap gap-2">
       <input aria-label="Search adjustments" type="search" placeholder="Search employee or reason…" value={search} onChange={e=>setSearch(e.target.value)} className={input+" flex-1 min-w-40"}/>
-      <select aria-label="Adjustment status" value={filter} onChange={e=>setFilter(e.target.value)} className="rounded-lg border bg-white p-2 text-sm"><option value="active">Active / pending</option><option value="oneTime">One-time</option><option value="recurring">Recurring</option><option value="ended">Ended</option><option value="processed">Processed</option><option value="all">All</option></select>
+      <div className="rounded-3xl bg-white"><select aria-label="Adjustment status" value={filter} onChange={e=>setFilter(e.target.value)} className="w-full h-full"><option value="active">Active / pending</option><option value="oneTime">One-time</option><option value="recurring">Recurring</option><option value="ended">Ended</option><option value="processed">Processed</option><option value="all">All</option></select></div>
     </div>
-    {error&&!form&&!ending&&<p role="alert" className="rounded-lg bg-red-50 p-2 text-red-700">{error}</p>}
+    <div className="grid gap-2 sm:grid-cols-2">
+      <div className="rounded-2xl bg-white p-2"><p className="text-xs text-gray-500">Pending payroll</p><b>{range(targets.pending)}</b></div>
+      <div className="rounded-2xl bg-white p-2"><p className="text-xs text-gray-500">Incoming payroll</p><b>{range(targets.incoming)}</b></div>
+    </div>
+   
+    {error&&!form&&!ending&&<p role="alert" className="rounded-xl bg-red-50 p-2 text-red-700">{error}</p>}
     {message&&<p role="status" className="text-sm text-green-700">{message}</p>}
-    {loading?<p>Loading adjustments…</p>:!filtered.length?<p className="rounded-xl bg-white p-4 text-center text-gray-500">No matching adjustments.</p>:<div className="min-h-0 flex-1 space-y-2 overflow-auto">
-      {filtered.map(a=><article key={a._id} className="space-y-2 rounded-xl border bg-white p-3">
-        <div className="flex justify-between gap-2"><div className="min-w-0"><b>{a.user?`${a.user.firstName} ${a.user.lastName}`:"Unknown employee"}</b><p className="break-words text-sm text-gray-600">{a.reason}</p></div><div className="text-right"><b className={a.type==="bonus"?"text-green-700":"text-red-700"}>{a.type==="bonus"?"+":"−"}{formatCurrency(a.amount)}</b><p className="text-xs capitalize">{a.type}</p></div></div>
-        <div className="flex flex-wrap gap-1 text-xs font-bold"><span className="rounded-full bg-gray-100 px-2 py-1">{a.recurring?"Recurring / each payroll":"One-time"}</span>{a.processed&&<span className="rounded-full bg-blue-100 px-2 py-1 text-blue-800">{a.priorPayrollAcknowledgedAt?"Previously accounted for":"Processed"}</span>}{a.ended&&<span className="rounded-full bg-gray-200 px-2 py-1">Ended</span>}{a.user?.payrollEnabled===false&&<span className="rounded-full bg-amber-100 px-2 py-1 text-amber-900">Employee excluded</span>}</div>
-        <div className="grid grid-cols-2 gap-2 text-xs"><div><p className="text-gray-500">Next payroll</p><b>{a.ended||a.processed?"None":range(a.nextPeriod)}</b></div>{a.recurring&&<div><p className="text-gray-500">End date</p><b>{a.recurringEndDate?display(a.recurringEndDate):"No end date"}</b></div>}{a.lastAppliedPeriod&&<div><p className="text-gray-500">Last applied payroll began</p><b>{display(a.lastAppliedPeriod)} · {a.applicationCount??0} cycle(s)</b></div>}</div>
+    {loading?<p>Loading adjustments…</p>:!filtered.length?<p className="rounded-xl bg-white p-4 text-center text-gray-500">No matching adjustments.</p>:<div className="min-h-0 flex-1 overflow-auto grid md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2">
+      {filtered.map(a=><article key={a._id} className="space-y-1 min-h-60 max-h-60 rounded-3xl bg-white p-3 flex flex-col justify-between">
+        <div className="flex justify-between gap-2"><div className="min-w-0"><b>{a.user?`${a.user.firstName} ${a.user.lastName}`:"Unknown employee"}</b><p className="break-words text-sm text-gray-600">{a.reason?.toUpperCase()}</p></div><div className="text-right md:text-lg lg:text-xl xl:text-2xl"><b className={a.type==="bonus"?"text-green-700":"text-red-700"}>{a.type==="bonus"?"+ ":"− "}{formatCurrency(a.amount)}</b><p className="text-xs uppercase">{a.type}</p></div></div>
+        <div className="flex flex-wrap text-sm font-bold"><span className="rounded-full bg-gray-100 px-2 py-1">{a.recurring?"Recurring / each payroll":"One-time"}</span>{a.processed&&<span className="rounded-full bg-blue-100 px-2 py-1 text-blue-800">{a.priorPayrollAcknowledgedAt?"Previously accounted for":"Processed"}</span>}{a.ended&&<span className="rounded-full bg-gray-200 px-2 py-1">Ended</span>}{a.user?.payrollEnabled===false&&<span className="rounded-full bg-amber-100 px-2 py-1 text-amber-900">Employee excluded</span>}</div>
+        <div className="grid grid-cols-2 gap-2 text-sm"><div><p className="text-gray-500">Next payroll</p><b>{a.ended||a.processed?"None":range(a.nextPeriod)}</b></div>{a.recurring&&<div><p className="text-gray-500">End date</p><b>{a.recurringEndDate?display(a.recurringEndDate):"No end date"}</b></div>}{a.lastAppliedPeriod&&<div><p className="text-gray-500">Last applied payroll began</p><b>{display(a.lastAppliedPeriod)} · {a.applicationCount??0} cycle(s)</b></div>}</div>
         {actions(a)}
       </article>)}
     </div>}

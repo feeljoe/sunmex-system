@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SingleDatePicker } from "@/components/ui/SingleDatePicker";
 import { uploadImageToCloudinary } from "@/components/ui/uploadToCloudinary";
-import { CURRENT_ADJUSTMENT_REASONS, type CurrentAdjustmentReason, INVENTORY_FIELDS, INVENTORY_FIELD_LABELS, isReservedInventoryField, type InventoryField, type InventorySearchItem } from "@/types/inventoryAdjustment";
+import { CURRENT_ADJUSTMENT_REASONS, type CurrentAdjustmentReason, REQUESTABLE_INVENTORY_FIELDS, INVENTORY_FIELD_LABELS, isReservedInventoryField, type InventoryField, type InventorySearchItem } from "@/types/inventoryAdjustment";
 
 type Props = { inventoryLocation: string; onClose: () => void; onSuccess: (result: { id: string; number: string }) => void };
 type Brand = { _id: string; name: string };
@@ -19,6 +19,12 @@ type Row = { item: InventorySearchItem; edits: Partial<Record<InventoryField, Ed
 const inputClass = "min-h-10 w-full rounded-xl bg-white px-2 py-1 text-sm outline-none focus:ring-2 focus:ring-blue-400";
 const buttonClass = "min-h-10 rounded-xl bg-blue-300 p-2 text-xs font-bold text-blue-800 hover:bg-blue-200 disabled:opacity-50";
 const isCount = (v: string) => /^\d+$/.test(v) && Number.isSafeInteger(Number(v));
+// A blank field means unchanged; "0" is an explicit count.
+function hasCurrentEdit(row: Row): boolean {
+  const value = row.edits.currentInventory?.count;
+  return value !== undefined && value !== "" &&
+    (!isCount(value) || Number(value) !== row.item.currentInventory);
+}
 function canRequestReconciliation(snapshot?: Snapshot): boolean {
   if (!snapshot) return false;
   return (Number.isSafeInteger(snapshot.inventoryQuantity) && snapshot.inventoryQuantity >= 0
@@ -30,9 +36,9 @@ function canRequestReconciliation(snapshot?: Snapshot): boolean {
 // Populate only positive reserved discrepancies; never change physical counts
 // or automatically request historical document closures.
 function selectPositiveDiscrepancies(row: Row): Row {
-  if (row.edits.currentInventory || row.edits.inactiveInventory) return row;
+  if (hasCurrentEdit(row)) return row;
   const edits = { ...row.edits };
-  for (const field of INVENTORY_FIELDS) {
+  for (const field of REQUESTABLE_INVENTORY_FIELDS) {
     if (!isReservedInventoryField(field) || edits[field]) continue;
     const snapshot = row.snapshots[field];
     if (snapshot && snapshot.difference > 0 &&
@@ -217,7 +223,18 @@ export default function RequestInventoryAdjustmentModal({ inventoryLocation, onC
     finally { brandLock.current = false; if (mounted.current) setAddingBrand(""); }
   };
   const edit = (id: string, field: InventoryField, value: Edit | undefined) => {
-    setRows(old => old.map(row => row.item._id === id ? { ...row, edits: { ...row.edits, [field]: value } } : row));
+    setRows(old => old.map(row => {
+      if (row.item._id !== id) return row;
+      if (isReservedInventoryField(field) && value && hasCurrentEdit(row)) return row;
+      const next = { ...row, edits: { ...row.edits, [field]: value } };
+      // Physical counts and allocation corrections must be separate for
+      // the same inventory record. Leave other products selected.
+      if (field === "currentInventory" && hasCurrentEdit(next)) {
+        delete next.edits.preSavedInventory;
+        delete next.edits.onRouteInventory;
+      }
+      return next;
+    }));
     setConfirm(false);
   };
   const check = async (row: Row, field: InventoryField) => {
@@ -233,7 +250,7 @@ export default function RequestInventoryAdjustmentModal({ inventoryLocation, onC
     finally { allocationLock.current = false; if (mounted.current) setChecking(""); }
   };
   const changed = rows.flatMap((row) =>
-    INVENTORY_FIELDS.flatMap((field) => {
+    REQUESTABLE_INVENTORY_FIELDS.flatMap((field) => {
       const e = row.edits[field];
 
       if (!e) return [];
@@ -282,18 +299,26 @@ export default function RequestInventoryAdjustmentModal({ inventoryLocation, onC
   const valid = active.length > 0 && !hasMixedPhysical && active.every(c => {
     if (!c.valid || (c.delta === 0 && c.historical === 0)) return false;
     if (isReservedInventoryField(c.field)) return true;
-    if (c.field === "inactiveInventory") return !!c.e.reason.trim() && c.e.reason.trim().length <= 1000;
     if (c.e.reasonCode === "physicalCount") return true;
     if (c.e.reasonCode === "damagedProduct") return c.delta < 0 && !!c.e.evidenceFile;
     if (c.e.reasonCode === "productExpired") return c.delta < 0 && !!c.e.expirationDate;
     return false;
   });
-  const detectedCount = rows.filter(row => INVENTORY_FIELDS.some(field =>
+  const detectedCount = rows.filter(row => REQUESTABLE_INVENTORY_FIELDS.some(field =>
     isReservedInventoryField(field) && (row.snapshots[field]?.difference ?? 0) > 0
   )).length;
 
   const selectDetected = () => {
     setRows(old => old.map(selectPositiveDiscrepancies));
+    setConfirm(false);
+  };
+  const clearReserved = () => {
+    setRows(old => old.map(row => {
+      const edits = { ...row.edits };
+      delete edits.preSavedInventory;
+      delete edits.onRouteInventory;
+      return { ...row, edits };
+    }));
     setConfirm(false);
   };
   const busy = saving || !!addingBrand || !!checking;
@@ -368,7 +393,10 @@ export default function RequestInventoryAdjustmentModal({ inventoryLocation, onC
             {loadingDetected ? <p role="status">Scanning this warehouse for unallocated Presaved and On Route units…</p> : detectionError ? <p role="alert" className="text-red-700">{detectionError}. You can still search manually. Reopen the request to retry.</p> : <>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <b>{detectedCount} products with suggested discrepancies</b>
-                {detectedCount > 0 && <button type="button" disabled={busy} className={buttonClass} onClick={selectDetected}>Select all detected</button>}
+                <div className="flex flex-wrap gap-2">
+                  {detectedCount > 0 && <button type="button" disabled={busy} className={buttonClass} onClick={selectDetected}>Select all detected</button>}
+                  {active.some(c => isReservedInventoryField(c.field)) && <button type="button" disabled={busy || loadingDetected} className={buttonClass} onClick={clearReserved}>Clear reserved selections</button>}
+                </div>
               </div>
               <p className="text-xs text-gray-600">Detected discrepancies are selected automatically. Uncheck any you want to exclude. Actual inventory changes require management approval.</p>
               {detectionSummary.pendingFields > 0 && <p className="text-xs text-gray-600">{detectionSummary.pendingFields} reserved fields already have a pending request and were skipped.</p>}
@@ -383,7 +411,8 @@ export default function RequestInventoryAdjustmentModal({ inventoryLocation, onC
   <path strokeLinecap="round" strokeLinejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
 </svg>
 </button></div>
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">{INVENTORY_FIELDS.map(field => {
+              {hasCurrentEdit(row) && <p className="mb-2 rounded-lg bg-blue-50 p-2 text-xs text-blue-900">This product is selected for a physical count. Any presaved/on-route corrections for this product must be requested separately.</p>}
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{REQUESTABLE_INVENTORY_FIELDS.map(field => {
                 const original = row.item[field]; const e = row.edits[field]; const reserved = isReservedInventoryField(field); const snap = row.snapshots[field];
                 const invalidOriginal = !Number.isSafeInteger(original) || original < 0;
                 return <div key={field} className="min-w-0 space-y-2 rounded-xl bg-blue-100 shadow-lg p-2">
@@ -399,7 +428,7 @@ export default function RequestInventoryAdjustmentModal({ inventoryLocation, onC
 
                             <input
                               type="checkbox"
-                              disabled={busy}
+                              disabled={busy || hasCurrentEdit(row)}
                               checked={!!e}
                               className="h-8 w-8 accent-blue-600"
                               onChange={(ev) =>
@@ -456,8 +485,7 @@ export default function RequestInventoryAdjustmentModal({ inventoryLocation, onC
                         </p>
                       )}
                     </>}
-                  </> : <label className="block text-xs">Counted quantity (optional)<input type="text" inputMode="numeric" pattern="[0-9]*" disabled={busy} value={e?.count ?? ""} placeholder="Unchanged" className={inputClass} onChange={ev => edit(row.item._id, field, ev.target.value === "" ? undefined : { ...e, count: ev.target.value, reason: e?.reason ?? "" })} /></label>}
-                  {field === "inactiveInventory" && e && <p className="text-[11px] text-amber-800">Existing pending inventory reviews must be checked before approval.</p>}
+                  </> : <div className="text-xs"><label className="block">Counted quantity (optional)<input type="text" inputMode="numeric" pattern="[0-9]*" disabled={busy} value={e?.count ?? ""} placeholder="Unchanged — enter 0 if none" className={inputClass} onChange={ev => edit(row.item._id, field, ev.target.value === "" ? undefined : { ...e, count: ev.target.value, reason: e?.reason ?? "" })} /></label><button type="button" disabled={busy || original === 0} className="mt-1 text-xs font-bold text-blue-700 underline" onClick={() => edit(row.item._id, field, { ...e, count: "0", reason: e?.reason ?? "" })}>Set count to zero</button></div>}
                   {e && <><p className={`text-xs font-bold ${Number(e.count) - original < 0 ? "text-red-700" : "text-green-700"}`}>{isCount(e.count) ? `Difference: ${signed(Number(e.count) - original)}` : "Enter a non-negative whole number"}</p>{field === "currentInventory" && isCount(e.count) && Number(e.count) !== original && <>
                     <label className="block text-xs">Reason
                       <select required disabled={busy} value={e.reasonCode ?? ""} className={inputClass}
@@ -507,7 +535,7 @@ export default function RequestInventoryAdjustmentModal({ inventoryLocation, onC
                         onChange={value => { if (!busy) edit(row.item._id, field, { ...e, expirationDate: value }); }} />
                     </fieldset>}
                     {e.reasonCode && e.reasonCode !== "physicalCount" && Number(e.count) >= original && <p className="text-xs text-red-700">Damaged or expired product must decrease current inventory.</p>}
-                  </>}{field === "inactiveInventory" && <label className="block text-xs">Reason<textarea disabled={busy} maxLength={1000} rows={2} value={e.reason} className={`${inputClass} resize-none`} onChange={ev => edit(row.item._id, field, { ...e, reason: ev.target.value })} /></label>}</>}
+                  </>}</>}
                 </div>;
               })}</div>
             </article>)}
@@ -518,6 +546,7 @@ export default function RequestInventoryAdjustmentModal({ inventoryLocation, onC
           {error && <p role="alert" className="rounded-xl bg-red-50 p-2 text-xs text-red-800">{error}</p>}
           <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={confirm} disabled={!valid || busy} onChange={e => setConfirm(e.target.checked)} className="h-8 w-8"/>I verified the counts and understand that management must approve the changes.</label>
           <div className="flex flex-wrap justify-between gap-2 text-xs font-bold mb-2"><span>{affected} changed products | {active.length} adjustments</span><span>Increases: <b className="text-green-700">+{active.filter(c => c.valid).reduce((n, c) => n + Math.max(0, c.delta), 0)}</b> | Decreases: <b className="text-red-700">−{active.filter(c => c.valid).reduce((n, c) => n + Math.max(0, -c.delta), 0)}</b></span></div>
+          {!valid && active.length > 0 && !hasMixedPhysical && <p className="text-xs text-amber-800">Complete each changed count and reason, including the photo for damage or expiration date for expired products.</p>}
           {hasMixedPhysical && <p className="text-xs text-red-700">Submit a physical inventory change separately from other changes for the same product.</p>}
           <div className="flex gap-2"><button type="button" disabled={!valid || !confirm || busy || loadingDetected} onClick={() => void submit()} className="min-h-11 flex-1 rounded-xl bg-blue-700 px-4 text-sm font-bold text-white disabled:opacity-50">{saving ? "Submitting…" : "Submit adjustment request"}</button></div>
         </footer>

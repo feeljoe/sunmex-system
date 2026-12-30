@@ -12,6 +12,8 @@ import {
   getInventoryModel,
   normalizeInventoryLocation,
 } from "@/utils/inventoryResolver";
+import { unreservedLotQuantity } from "@/utils/inventoryAdjustments/lotCoverage";
+import { withdrawInactiveLots } from "@/lib/inventory/inactiveLots";
 import { allocateLotsForPicking } from "@/lib/inventory/allocateLots";
 import { validateInventoryLineSet } from "@/lib/inventory/completeLineSet";
 import { validateQuantity } from "@/lib/inventory/validateQuantity";
@@ -32,6 +34,7 @@ export async function PATCH(
   const session = await mongoose.startSession();
   session.startTransaction();
 
+  let activeProduct = "";
   try {
     const body = await req.json();
     const { products, isPartial } = body;
@@ -107,6 +110,7 @@ export async function PATCH(
             ? update.productInventory
             : update.productInventory?._id;
 
+        activeProduct = `inventory ${inventoryId || "(missing)"}`;
         if (!inventoryId) {
           throw new Error("Inventory ID is missing");
         }
@@ -150,6 +154,7 @@ export async function PATCH(
         line.authorizedBy = undefined;
       }
 
+      activeProduct = "";
       preorder.updatedBy = new mongoose.Types.ObjectId(
         sessionUser.user.id
       );
@@ -185,6 +190,7 @@ export async function PATCH(
           ? update.productInventory
           : update.productInventory?._id;
 
+      activeProduct = `inventory ${inventoryId || "(missing)"}`;
       if (!inventoryId) {
         throw new Error("Inventory ID is missing");
       }
@@ -235,6 +241,7 @@ export async function PATCH(
       ]
         .filter(Boolean)
         .join(" ");
+      activeProduct = `${displayName || "Product"} (inventory ${inventoryId})`;
 
       // =======================================================
       // QUANTITIES
@@ -269,7 +276,7 @@ export async function PATCH(
       // Only happens when completing.
       // =======================================================
 
-      if (diffQty > 0 && !update.differenceReason) {
+      if (diffQty > 0 && !["productNotAvailable","productDamaged","productExpired"].includes(update.differenceReason)) {
         throw new Error(
           `A shortage reason is required for ${displayName}`
         );
@@ -328,22 +335,28 @@ export async function PATCH(
       // =======================================================
 
       if (diffQty > 0) {
+        const free=unreservedLotQuantity(inventory.lots??[]);
+        const required=Number(inventory.currentInventory??0)+Number(inventory.preSavedInventory??0);
+        if(!Number.isSafeInteger(required)||required<0||free<required)
+          throw new Error("Existing lot stock cannot cover current and presaved inventory. Verify lot balances before transferring this shortage to inactive.");
         inventory.preSavedInventory -= diffQty;
 
         inventory.inactiveInventory =
           Number(inventory.inactiveInventory || 0) + diffQty;
 
-        // Phoenix inventory uses InventoryReview.
-        if (!isForeignInventory) {
+        // Withdraw the shortage once, now, from unreserved FIFO lots.
+        const inactiveLotAllocations = withdrawInactiveLots(inventory.lots ?? [], diffQty);
+        {
           await InventoryReview.create(
             [
               {
                 product: inventory.product?._id || inventory.product,
                 quantity: diffQty,
                 differenceReason: update.differenceReason,
-                authorizedBy: new mongoose.Types.ObjectId(
-                  update.authorizedBy
-                ),
+                authorizedBy: !isForeignInventory ? new mongoose.Types.ObjectId(update.authorizedBy) : null,
+                inventoryLocation,
+                lotWithdrawalVersion: 1,
+                inactiveLotAllocations,
                 generatedBy: new mongoose.Types.ObjectId(
                   sessionUser.user.id
                 ),
@@ -381,6 +394,7 @@ export async function PATCH(
     // COMPLETE PREORDER
     // =========================================================
 
+    activeProduct = "";
     const phoenixNow = DateTime.now().setZone("America/Phoenix");
     const assembledAt = phoenixNow.toUTC().toJSDate();
 
@@ -412,13 +426,13 @@ export async function PATCH(
   } catch (err: any) {
     await session.abortTransaction();
 
-    console.error("COMPLETE PREORDER ERROR:", err);
+    const message = err instanceof Error ? err.message : "Failed to prepare preorder";
+    const error = activeProduct ? `${activeProduct}: ${message}` : message;
+    console.error("COMPLETE PREORDER ERROR:", error, err);
 
     return NextResponse.json(
       {
-        error:
-          err.message ||
-          "Failed to prepare preorder",
+        error,
       },
       { status: 400 }
     );

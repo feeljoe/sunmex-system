@@ -1,30 +1,138 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
-import SubmitResultModal from "./SubmitResultModal";
-const base="w-full rounded-lg border bg-white p-2 text-sm";
-const labels:Record<string,string>={productNotAvailable:"Not Available",productDamaged:"Damaged",productExpired:"Expired",restoreToCurrent:"Found / verified sellable",confirmedMissing:"Confirmed missing",inventoryMiscount:"Inventory miscount",confirmedDamaged:"Confirmed damaged",confirmedExpired:"Confirmed expired"};
-const actions:Record<string,string[]>={productNotAvailable:["restoreToCurrent","confirmedMissing","inventoryMiscount"],productDamaged:["restoreToCurrent","confirmedDamaged"],productExpired:["restoreToCurrent","confirmedExpired"]};
-type Line={action:string;quantity:string;notes:string;lotTreatment:string;financialDisposition:string;responsibleUser:string;financialNotes:string;lots:Record<string,string>};
-const blank=(action:string,quantity:string):Line=>({action,quantity,notes:"",lotTreatment:"unchanged",financialDisposition:"notApplicable",responsibleUser:"",financialNotes:"",lots:{}});
+import {reviewActions,reviewReasons,resolutionLabels,type ReviewReason} from "@/utils/inventoryReviews/planning";
+import {formatCurrency} from "@/utils/format";
+
+const labels:Record<ReviewReason,string>={productNotAvailable:"Not available",productDamaged:"Damaged",productExpired:"Expired"};
+const field="w-full rounded-xl bg-white p-2.5 text-sm";
+type Line={key:number;action:string;quantity:string;additionalComments:string;financialDisposition:string;responsibleUser:string;financialNotes:string};
+type Person={_id:string;firstName?:string;lastName?:string;userRole?:string};
+type Data={
+  product:{name:string;sku?:string;unitPrice?:number;brand?:{name:string}};
+  inventoryLocation:string;pendingRequest?:{number:string};
+  inventory:{currentInventory:number;inactiveInventory:number;snapshotAt:string};
+  groups:Record<ReviewReason,number>;reviewSnapshot:string;
+  reviews:{_id:string;quantity:number;remainingQuantity:number;differenceReason:ReviewReason;source?:{number?:string};createdAt:string;lotWithdrawalVersion?:number}[];
+  users:Person[];
+};
+const blank=(key:number,quantity:string):Line=>({key,action:"",quantity,additionalComments:"",financialDisposition:"notApplicable",responsibleUser:"",financialNotes:""});
 const whole=(v:string)=>/^\d+$/.test(v)&&Number.isSafeInteger(Number(v));
-const person=(u:any)=>u?[u.firstName,u.lastName].filter(Boolean).join(" "):"—";
-export default function InactiveInventoryReconciliationModal({productId,onClose,onSuccess}:{productId:string;onClose:()=>void;onSuccess:()=>void}){
-const [data,setData]=useState<any>(null),[draft,setDraft]=useState<Record<string,Line[]>>({}),[verified,setVerified]=useState(false),[error,setError]=useState(""),[saving,setSaving]=useState(false);const lock=useRef(false);
-const [confirmOpen,setConfirmOpen]=useState(false);
-const [submitStatus,setSubmitStatus]=useState<"loading"|"error"|null>(null);
-const [submitMessage,setSubmitMessage]=useState<string|null>(null);
-useEffect(()=>{const c=new AbortController();const old=document.body.style.overflow;document.body.style.overflow="hidden";fetch(`/api/inactive-inventory-reconciliation/${productId}`,{signal:c.signal,cache:"no-store"}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error);if(!c.signal.aborted)setData(d);}).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>{c.abort();document.body.style.overflow=old;};},[productId]);
-useEffect(()=>{if(!confirmOpen)return;const escape=(event:KeyboardEvent)=>{if(event.key==="Escape"){event.stopPropagation();setConfirmOpen(false);}};document.addEventListener("keydown",escape);return()=>document.removeEventListener("keydown",escape);},[confirmOpen]);
-const change=(id:string,index:number,patch:Partial<Line>)=>{setDraft(old=>({...old,[id]:old[id].map((l,i)=>i===index?{...l,...patch}:l)}));setVerified(false);};
-const chosen=Object.entries(draft).filter(([,lines])=>lines.length);
-const total=chosen.reduce((s,[,lines])=>s+lines.reduce((n,l)=>n+(Number(l.quantity)||0),0),0);
-const restored=chosen.reduce((s,[,lines])=>s+lines.filter(l=>l.action==="restoreToCurrent").reduce((n,l)=>n+(Number(l.quantity)||0),0),0);
-const lotTotals:Record<string,number>={};for(const [,lines] of chosen)for(const l of lines)if(l.lotTreatment==="deductLots")for(const [id,q] of Object.entries(l.lots))lotTotals[id]=(lotTotals[id]??0)+(Number(q)||0);
-const pending=data?.reviews.reduce((s:number,r:any)=>s+r.quantity,0)??0;
-const valid=!!data&&chosen.length>0&&chosen.length<=100&&pending<=data.inventory.inactiveInventory&&chosen.every(([id,lines])=>lines.reduce((s,l)=>s+Number(l.quantity),0)===data.reviews.find((r:any)=>r._id===id)?.quantity&&lines.every(l=>whole(l.quantity)&&Number(l.quantity)>0&&l.notes.trim()&&l.notes.trim().length<=1000&&(!["confirmedDamaged","confirmedExpired"].includes(l.action)||l.financialDisposition!=="notApplicable")&&(l.financialDisposition!=="charge"||l.responsibleUser)&&(l.financialDisposition==="notApplicable"||l.financialNotes.trim())&&(l.lotTreatment!=="deductLots"||(Object.values(l.lots).every(v=>v===""||whole(v))&&Object.values(l.lots).reduce((s,v)=>s+Number(v||0),0)===Number(l.quantity)))))&&Object.entries(lotTotals).every(([id,q])=>{const lot=data.inventory.lots.find((l:any)=>l._id===id);return !!lot&&q<=lot.currentQty-lot.onRouteReservedQty;});
-async function submit(){if(!valid||!verified||lock.current)return;setConfirmOpen(false);lock.current=true;setSaving(true);setError("");setSubmitStatus("loading");setSubmitMessage("Resolving selected inventory reviews...");try{const reviews=chosen.map(([reviewId,lines])=>({reviewId,resolutions:lines.map(l=>({...l,quantity:Number(l.quantity),lots:Object.entries(l.lots).filter(([,q])=>Number(q)>0).map(([lotId,q])=>({lotId,quantity:Number(q)}))}))}));const r=await fetch(`/api/inactive-inventory-reconciliation/${productId}/resolve`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({snapshotAt:data.inventory.snapshotAt,verified,reviews})});const d=await r.json();if(!r.ok)throw Error(d.error || "Resolution failed");setSubmitStatus(null);onSuccess();}catch(e){const message=e instanceof Error?e.message:"Resolution failed";setError(message);setSubmitMessage(message);setSubmitStatus("error");}finally{lock.current=false;setSaving(false);}}
-return <><div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 sm:p-3"><section role="dialog" aria-modal="true" aria-label="Resolve inactive inventory" className="flex h-[100dvh] w-full max-w-4xl flex-col overflow-hidden bg-(--secondary) sm:h-auto sm:max-h-[95dvh] sm:rounded-2xl"><header className="flex items-center justify-between bg-(--tertiary) p-3"><h2 className="font-bold">Reconcile Inactive Inventory</h2><button disabled={saving} onClick={onClose} className="rounded bg-red-600 px-3 py-2 text-white">Close</button></header><main className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">{error&&<p role="alert" className="rounded bg-red-50 p-2 text-red-800">{error}</p>}{!data&&!error&&<p>Loading reviews…</p>}{data&&<><h3 className="font-bold">{data.product.brand?.name} · {data.product.name}</h3><p>Current: {data.inventory.currentInventory} · Inactive: {data.inventory.inactiveInventory} · Pending: {pending}</p>{pending>data.inventory.inactiveInventory&&<p className="text-red-700">Inactive balance is below pending reviews. Investigate before resolution.</p>}{Object.keys(actions).map(reason=><section key={reason} className="space-y-2"><h3 className="font-bold">{labels[reason]} — {data.reviews.filter((r:any)=>r.differenceReason===reason).reduce((s:number,r:any)=>s+r.quantity,0)} units</h3>{data.reviews.filter((r:any)=>r.differenceReason===reason).map((r:any)=>{const lines=draft[r._id]??[];return <article key={r._id} className="rounded-xl border bg-white p-3"><label className="flex gap-2 font-bold"><input type="checkbox" disabled={saving} checked={!!lines.length} onChange={e=>{setDraft(old=>({...old,[r._id]:e.target.checked?[blank(actions[reason][1],String(r.quantity))]:[]}));setVerified(false);}}/>{r.source?.number??"Historical review"} · {r.quantity} units</label><p className="text-xs text-gray-600">Reported by {person(r.generatedBy)} · Authorized by {person(r.authorizedBy)} · {new Date(r.createdAt).toLocaleDateString("en-US",{timeZone:"America/Phoenix"})}</p>{lines.length>0&&<fieldset disabled={saving} className="space-y-3">{lines.map((l,i)=><div key={i} className="mt-2 space-y-2 rounded-lg border p-2"><div className="grid grid-cols-2 gap-2"><label>Action<select className={base} value={l.action} onChange={e=>{const action=e.target.value;change(r._id,i,{...blank(action,l.quantity),notes:l.notes});}}>{actions[reason].map(a=><option key={a} value={a}>{labels[a]}</option>)}</select></label><label>Units<input className={base} type="number" min="1" step="1" value={l.quantity} onChange={e=>change(r._id,i,{quantity:e.target.value})}/></label></div><label>Resolution reason<textarea className={base} value={l.notes} onChange={e=>change(r._id,i,{notes:e.target.value})}/></label>{l.action==="restoreToCurrent"?<p className="text-xs text-blue-800">Restore only if units are sellable and already represented in lots. No lot increase.</p>:<><label>Lot treatment<select className={base} value={l.lotTreatment} onChange={e=>change(r._id,i,{lotTreatment:e.target.value,lots:{}})}><option value="unchanged">Loss already reflected in lots</option><option value="deductLots">Deduct identified lots</option></select></label>{l.lotTreatment==="deductLots"&&data.inventory.lots.map((lot:any)=><label className="flex items-center gap-2 text-xs" key={lot._id}><span className="flex-1">{lot.lotNumber} · Free {lot.currentQty-lot.onRouteReservedQty} · ${lot.cost} · {lot.expirationDate?.slice(0,10)??"No expiration"}</span><input type="number" min="0" step="1" className="w-24 rounded border p-2" value={l.lots[lot._id]??""} onChange={e=>change(r._id,i,{lots:{...l.lots,[lot._id]:e.target.value}})}/></label>)}<label>Accounting disposition<select className={base} value={l.financialDisposition} onChange={e=>change(r._id,i,{financialDisposition:e.target.value,responsibleUser:""})}><option value="notApplicable">No charge / not applicable</option><option value="charge">Refer for employee charge</option><option value="writeOff">Company write-off</option><option value="other">Other accounting action</option></select></label>{l.financialDisposition==="charge"&&<label>Responsible employee<select className={base} value={l.responsibleUser} onChange={e=>change(r._id,i,{responsibleUser:e.target.value})}><option value="">Select explicitly</option>{data.users.map((u:any)=><option key={u._id} value={u._id}>{person(u)} · {u.userRole}</option>)}</select></label>}{l.financialDisposition!=="notApplicable"&&<label>Accounting notes<textarea className={base} value={l.financialNotes} onChange={e=>change(r._id,i,{financialNotes:e.target.value})}/><p className="text-xs text-gray-600">Pending accounting referral only. Cost uses selected lots or product cost estimate.</p></label>}</>}{lines.length>1&&<button className="text-red-700" onClick={()=>{setDraft(old=>({...old,[r._id]:lines.filter((_,j)=>j!==i)}));setVerified(false);}}>Remove resolution</button>}</div>)}<button className="rounded bg-blue-100 p-2 text-blue-800" disabled={lines.length>=20} onClick={()=>{setDraft(old=>({...old,[r._id]:[...lines,blank(actions[reason][0],"")]}));setVerified(false);}}>+ Split resolution</button><p className="text-xs">Assigned {lines.reduce((s,l)=>s+Number(l.quantity||0),0)} / {r.quantity} units</p></fieldset>}</article>;})}</section>)}</>}</main>{data&&<footer className="space-y-2 border-t bg-white p-3"><p className="font-bold text-sm">Inactive −{total} → {data.inventory.inactiveInventory-total} · Current +{restored} → {data.inventory.currentInventory+restored}</p>{!valid&&chosen.length>0&&<p className="text-xs text-amber-800">Complete all selected review quantities, reasons, lot allocations and accounting decisions before finalizing.</p>}<label className="flex gap-2 text-xs"><input type="checkbox" checked={verified} disabled={saving} onChange={e=>setVerified(e.target.checked)}/>I verified physical stock, lot treatment, all selected reviews and financial responsibility.</label><button disabled={!valid||!verified||saving} onClick={()=>setConfirmOpen(true)} className="w-full rounded-xl bg-blue-700 p-3 font-bold text-white disabled:opacity-40">{saving?"Resolving…":"Finalize reconciliation"}</button></footer>}</section></div>
-{confirmOpen && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-3"><section role="alertdialog" aria-modal="true" aria-labelledby="inactive-confirm-title" className="w-full max-w-md rounded-2xl bg-white p-4 shadow-2xl space-y-3"><h2 id="inactive-confirm-title" className="text-lg font-bold">Confirm Inventory Reconciliation</h2><p className="text-sm">{data?.product?.brand?.name} · {data?.product?.name}</p><div className="rounded-lg bg-gray-50 p-3 text-sm space-y-1"><p>Warehouse: Phoenix</p><p>Selected reviews: {chosen.length}</p><p>Inactive: {data.inventory.inactiveInventory} → {data.inventory.inactiveInventory-total}</p><p>Current: {data.inventory.currentInventory} → {data.inventory.currentInventory+restored}</p><p>Units confirmed lost / unavailable: {total-restored}</p></div><p className="text-sm text-amber-800">This will immediately update inventory and close the selected reviews. Any authorized accounting referrals will be recorded.</p><div className="flex gap-2"><button type="button" autoFocus onClick={()=>setConfirmOpen(false)} className="flex-1 rounded-xl bg-gray-200 p-3 font-bold">Go back</button><button type="button" disabled={!valid||!verified||saving} onClick={()=>void submit()} className="flex-1 rounded-xl bg-blue-700 p-3 font-bold text-white disabled:opacity-50">Confirm</button></div></section></div>}
-{submitStatus && <div className="relative z-[70]"><SubmitResultModal status={submitStatus} message={submitMessage} collection="Inventory Reconciliation" onClose={()=>{if(!saving)setSubmitStatus(null);}}/></div>}
-</>;
+const amount=(v:string)=>whole(v)?Number(v):0;
+const sum=(lines:Line[])=>lines.reduce((n,l)=>n+amount(l.quantity),0);
+const person=(u:Person)=>[u.firstName,u.lastName].filter(Boolean).join(" ");
+const money=(v:number)=>Math.round((v+Number.EPSILON)*100)/100;
+
+export default function InactiveInventoryReconciliationModal({productId,inventoryLocation,onClose,onSuccess}:{productId:string;inventoryLocation:string;onClose:()=>void;onSuccess:()=>void}){
+  const [data,setData]=useState<Data|null>(null),[draft,setDraft]=useState<Partial<Record<ReviewReason,Line[]>>>({});
+  const [verified,setVerified]=useState(false),[error,setError]=useState(""),[saving,setSaving]=useState(false);
+  const lock=useRef(false),nextKey=useRef(0);
+  useEffect(()=>{
+    const c=new AbortController(),old=document.body.style.overflow;
+    document.body.style.overflow="hidden";
+    setData(null);setDraft({});setVerified(false);setError("");
+    fetch(`/api/inactive-inventory-reconciliation/${productId}?${new URLSearchParams({inventoryLocation})}`,{signal:c.signal,cache:"no-store"})
+      .then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error||"Unable to load reviews");if(!c.signal.aborted)setData(d);})
+      .catch(e=>{if(!c.signal.aborted)setError(e.message);});
+    return()=>{c.abort();document.body.style.overflow=old;};
+  },[productId,inventoryLocation]);
+  const change=(reason:ReviewReason,key:number,patch:Partial<Line>)=>{
+    setDraft(old=>({...old,[reason]:(old[reason]??[]).map(l=>l.key===key?{...l,...patch}:l)}));setVerified(false);
+  };
+  const add=(reason:ReviewReason)=>{
+    if(!data)return;
+    const key=++nextKey.current;
+    setDraft(old=>{const lines=old[reason]??[],remaining=Math.max(0,data.groups[reason]-sum(lines));return {...old,[reason]:[...lines,blank(key,remaining?String(remaining):"")]};});
+    setVerified(false);
+  };
+  const remove=(reason:ReviewReason,key:number)=>{setDraft(old=>({...old,[reason]:(old[reason]??[]).filter(l=>l.key!==key)}));setVerified(false);};
+  const chosen=reviewReasons.map(reason=>({reason,lines:draft[reason]??[]})).filter(g=>g.lines.length);
+  const pending=data?reviewReasons.reduce((n,r)=>n+data.groups[r],0):0;
+  const total=chosen.reduce((n,g)=>n+sum(g.lines),0);
+  const restored=chosen.reduce((n,g)=>n+sum(g.lines.filter(l=>l.action==="restoreToCurrent")),0);
+  const charged=chosen.reduce((n,g)=>n+sum(g.lines.filter(l=>l.financialDisposition==="charge")),0);
+  const unitPrice=typeof data?.product.unitPrice==="number"&&Number.isFinite(data.product.unitPrice)?money(data.product.unitPrice):0;
+  const valid=!!data&&!data.pendingRequest&&total>0&&pending<=data.inventory.inactiveInventory&&chosen.every(({reason,lines})=>
+    lines.length<=20&&sum(lines)<=data.groups[reason]&&lines.every(l=>
+      (reviewActions[reason] as readonly string[]).includes(l.action)&&whole(l.quantity)&&Number(l.quantity)>0&&
+      ["notApplicable","charge","writeOff","other"].includes(l.financialDisposition)&&
+      (!["confirmedDamaged","confirmedExpired"].includes(l.action)||l.financialDisposition!=="notApplicable")&&
+      (l.financialDisposition!=="charge"||!!l.responsibleUser&&unitPrice>0)&&
+      (l.action!=="restoreToCurrent"||l.financialDisposition==="notApplicable")
+    ));
+  async function submit(){
+    if(!data||!valid||!verified||lock.current)return;
+    if(!window.confirm("Submit this reconciliation for management approval? No inventory or payroll will change yet."))return;
+    lock.current=true;setSaving(true);setError("");
+    try{
+      const groups=chosen.map(({reason,lines})=>({reason,resolutions:lines.map(({key,...l})=>({...l,quantity:Number(l.quantity)}))}));
+      const res=await fetch(`/api/inactive-inventory-reconciliation/${productId}/resolve`,{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({inventoryLocation,snapshotAt:data.inventory.snapshotAt,reviewSnapshot:data.reviewSnapshot,expectedUnitPrice:unitPrice,verified,groups}),
+      });
+      const result=await res.json();if(!res.ok)throw Error(result.error||"Request failed");
+      onSuccess();
+    }catch(e){setError(e instanceof Error?e.message:"Request failed");setVerified(false);}
+    finally{lock.current=false;setSaving(false);}
+  }
+  return <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/60 sm:items-center sm:p-2">
+    <section role="dialog" aria-modal="true" aria-label="Request inactive reconciliation" className="flex h-[100dvh] w-full flex-col overflow-hidden bg-(--secondary) shadow-xl sm:h-[92dvh] sm:max-w-3xl sm:rounded-2xl">
+      <header className="flex shrink-0 items-center justify-between bg-(--tertiary) p-3"><h2 className="text-lg font-bold">Inactive reconciliation</h2><button type="button" disabled={saving} onClick={onClose} className="rounded-xl bg-red-500 px-3 py-2 font-bold text-white">×</button></header>
+      <main className="min-h-0 flex-1 space-y-3 overflow-auto p-3">
+        {error&&<p role="alert" className="rounded-xl bg-red-50 p-3 text-red-800">{error}</p>}
+        {!data&&!error&&<p>Loading pending quantities…</p>}
+        {data&&<>
+          <div className="rounded-2xl bg-white p-4 shadow-sm">
+            <p className="text-xs text-gray-500">{data.product.brand?.name} · {data.product.sku} · {inventoryLocation}</p>
+            <h3 className="text-lg font-bold">{data.product.name}</h3>
+            <div className="mt-3 grid grid-cols-3 gap-2 text-xs">
+              <div className="rounded-xl bg-blue-50 p-2">Pending units<b className="block text-2xl text-blue-800">{pending}</b></div>
+              <div className="rounded-xl bg-gray-50 p-2">Inactive stock<b className="block text-2xl">{data.inventory.inactiveInventory}</b></div>
+              <div className="rounded-xl bg-gray-50 p-2">Current stock<b className="block text-2xl">{data.inventory.currentInventory}</b></div>
+            </div>
+          </div>
+          {data.pendingRequest&&<p className="rounded-xl bg-amber-50 p-3 text-sm">Request {data.pendingRequest.number} is awaiting management approval.</p>}
+          {pending>data.inventory.inactiveInventory&&<p className="rounded-xl bg-amber-50 p-3 text-sm">Pending reviews exceed inactive stock. Verify the historical discrepancy first.</p>}
+          {!pending&&<p className="rounded-xl bg-white p-3 text-sm">No pending quantities.</p>}
+          {reviewReasons.filter(r=>data.groups[r]>0).map(reason=>{
+            const lines=draft[reason]??[],assigned=sum(lines),remaining=data.groups[reason]-assigned,source=data.reviews.filter(r=>r.differenceReason===reason);
+            return <section key={reason} className="space-y-3 rounded-2xl bg-white p-3 shadow-sm">
+              <div className="flex items-center justify-between"><h3 className="font-bold">{labels[reason]}</h3><b className="text-xl">{data.groups[reason]} <span className="text-xs font-normal">units</span></b></div>
+              <details><summary className="cursor-pointer text-xs font-semibold text-blue-800">View source invoices ({source.length})</summary><div className="mt-2 max-h-40 space-y-1 overflow-auto">{source.map(r=><p key={r._id} className="rounded-xl bg-gray-50 p-2 text-xs">{r.source?.number??"Historical review"} · {r.remainingQuantity} units {r.lotWithdrawalVersion!==1?"· Legacy":""}</p>)}</div></details>
+              <fieldset disabled={saving||!!data.pendingRequest||pending>data.inventory.inactiveInventory} className="space-y-3">
+                {lines.map((line,index)=><div key={line.key} className="space-y-3 rounded-xl bg-(--secondary) p-3">
+                  <div className="flex justify-between gap-2 text-sm"><b>Resolution {index+1}</b><button type="button" className="font-semibold text-red-700" onClick={()=>remove(reason,line.key)}>Remove</button></div>
+                  <div className="grid gap-2 sm:grid-cols-[2fr_1fr]">
+                    <label className="text-xs font-semibold">Action<div className={field}><select className="w-full h-full" value={line.action} onChange={e=>{const action=e.target.value;change(reason,line.key,{action,financialDisposition:["confirmedDamaged","confirmedExpired"].includes(action)?"":"notApplicable",responsibleUser:"",financialNotes:""});}}><option value="">Select action</option>{reviewActions[reason].map(a=><option key={a} value={a}>{resolutionLabels[a]}</option>)}</select></div></label>
+                    <label className="text-xs font-semibold">Units<input className={field} type="number" min="1" step="1" value={line.quantity} onChange={e=>change(reason,line.key,{quantity:e.target.value})}/></label>
+                  </div>
+                  {line.action&&<>
+                    {line.action==="restoreToCurrent"?<p className="rounded-xl bg-green-50 p-2 text-xs text-green-800">Sellable units are restored to available inventory after approval. Lots are handled automatically.</p>:<>
+                      <label className="block text-xs font-semibold">Accounting disposition<div className={field}><select className="w-full h-full" value={line.financialDisposition} onChange={e=>change(reason,line.key,{financialDisposition:e.target.value,responsibleUser:"",financialNotes:""})}>
+                        <option value="">Select disposition</option>{!["confirmedDamaged","confirmedExpired"].includes(line.action)&&<option value="notApplicable">No charge / not applicable</option>}
+                        <option value="charge">Refer for employee charge</option><option value="writeOff">Company write-off</option><option value="other">Other accounting action</option>
+                      </select></div></label>
+                      {line.financialDisposition==="charge"&&<>
+                        <label className="block text-xs font-semibold">Responsible employee<div className={field}><select className="w-full h-full" value={line.responsibleUser} onChange={e=>change(reason,line.key,{responsibleUser:e.target.value})}><option value="">Select employee</option>{data.users.map(u=><option key={u._id} value={u._id}>{person(u)} · {u.userRole}</option>)}</select></div></label>
+                        <p className={unitPrice>0?"rounded-xl bg-white p-2 text-sm":"text-xs text-red-700"}>{unitPrice>0?`${amount(line.quantity)} × ${formatCurrency(unitPrice)} = ${formatCurrency(amount(line.quantity)*unitPrice)} proposed deduction`:"A valid product unit price is required before requesting an employee charge."}</p>
+                      </>}
+                      {line.financialDisposition!=="notApplicable"&&<label className="block text-xs font-semibold">Accounting notes (optional)<textarea className={field} rows={2} maxLength={1000} value={line.financialNotes} onChange={e=>change(reason,line.key,{financialNotes:e.target.value})}/></label>}
+                    </>}
+                    <label className="block text-xs font-semibold">Additional comments (optional)<textarea className={field} rows={2} maxLength={1000} value={line.additionalComments} onChange={e=>change(reason,line.key,{additionalComments:e.target.value})}/></label>
+                  </>}
+                </div>)}
+                <button type="button" disabled={lines.length>=20||remaining<=0} onClick={()=>add(reason)} className="w-full rounded-xl bg-blue-100 p-2.5 text-sm font-bold text-blue-800 disabled:opacity-40">{lines.length?"+ Split resolution":"+ Add resolution"}</button>
+              </fieldset>
+              <p className={remaining<0?"text-xs text-red-700":"text-xs text-gray-600"}>{assigned} of {data.groups[reason]} requested · {remaining<0?`${-remaining} over pending`:`${remaining} remain open`}</p>
+            </section>;
+          })}
+        </>}
+      </main>
+      {data&&<footer className="shrink-0 space-y-2 bg-(--secondary) p-3">
+        <div className="grid grid-cols-3 gap-2 rounded-xl bg-white p-2 text-xs"><div>Resolving<b className="block text-lg">{total}</b></div><div>Restore to current<b className="block text-lg text-green-700">{restored}</b></div><div>Remain pending<b className="block text-lg">{pending-total}</b></div></div>
+        {charged>0&&<p className="text-xs">Proposed employee deduction: <b>{formatCurrency(charged*unitPrice)}</b> (only after approval)</p>}
+        <label className="flex gap-2 text-xs"><input type="checkbox" checked={verified} disabled={!valid||saving} onChange={e=>setVerified(e.target.checked)}/>I verified the physical quantities and proposed resolutions.</label>
+        <button disabled={!valid||!verified||saving} onClick={()=>void submit()} className="w-full rounded-xl bg-blue-700 p-3 font-bold text-white disabled:opacity-40">{saving?"Submitting…":"Submit for management approval"}</button>
+      </footer>}
+    </section>
+  </div>;
 }

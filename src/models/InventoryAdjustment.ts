@@ -109,6 +109,7 @@ const QuantityAdjustmentSchema = new Schema({
             "physicalCount",
             "allocationReconciliation",
             "historicalDocumentReconciliation",
+            "inactiveReconciliation",
         ],
         required: true,
         immutable: true,
@@ -253,6 +254,28 @@ const QuantityAdjustmentSchema = new Schema({
         immutable: true,
     },
 
+    // Created only by the inactive reconciliation request service.
+    // Immutable source slices and price snapshot; approval is all-or-nothing.
+    inactiveReconciliation: {
+        type: new Schema({
+            unitPrice: Number,
+            restoredQuantity: Number,
+            chargeAmount: Number,
+            sources: [{
+                _id: false, reviewId: Schema.Types.ObjectId, expectedResolved: Number,
+                reason: String, lotWithdrawalVersion: Number,
+                resolutions: [{
+                    _id: false, action: String, quantity: Number, notes: String,
+                    additionalComments: String, financialDisposition: String,
+                    responsibleUser: Schema.Types.ObjectId, responsibleUserName: String,
+                    financialNotes: String, financialAmount: Number,
+                }],
+            }],
+        }, { _id: false }),
+        immutable: true,
+        default: undefined,
+    },
+
     // Original allocation reconciliation
 
     requestAllocationSnapshot: {
@@ -343,6 +366,9 @@ const QuantityAdjustmentSchema = new Schema({
         ],
         default: "pending",
     },
+
+    restoredQuantity: { type: Number, default: null },
+    payrollAdjustmentIds: [{ type: Schema.Types.ObjectId, ref: "PayrollAdjustment" }],
 
     financialDispositionNotes: {
         type: String,

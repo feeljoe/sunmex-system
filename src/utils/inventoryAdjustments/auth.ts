@@ -30,11 +30,11 @@ export async function getInventoryAdjustmentUser(
     session.user.id
   )
     .select(
-      "_id firstName lastName userRole location"
+      "_id firstName lastName userRole location isActive"
     )
     .lean();
 
-  if (!user) {
+  if (!user || user.isActive === false) {
     throw new InventoryAdjustmentError(
       "User not found",
       404

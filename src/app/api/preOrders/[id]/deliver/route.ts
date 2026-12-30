@@ -266,7 +266,7 @@ export async function PATCH(
       if (!inventory) {
 
         throw new Error(
-          "Inventory Not Found"
+          `Inventory Not Found (inventory ${inventoryId})`
         );
 
       }
@@ -283,7 +283,7 @@ export async function PATCH(
       ) {
 
         throw new Error(
-          `Inventory belongs to ${inventory.location}, but preorder belongs to ${inventoryLocation}`
+          `Inventory ${inventoryId} (${inventory.product?.name??"unknown product"}) belongs to ${inventory.location}, but preorder belongs to ${inventoryLocation}`
         );
 
       }

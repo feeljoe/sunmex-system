@@ -22,9 +22,11 @@ const InventoryReviewResolutionSchema = new Schema({
         required: true,
         trim: true,
     },
+    additionalComments: { type: String, default: "" },
+    payrollAdjustment: { type: Schema.Types.ObjectId, ref: "PayrollAdjustment", default: null },
     lotTreatment: {
         type: String,
-        enum: ["unchanged", "deductLots"],
+        enum: ["unchanged", "deductLots", "restoreLots"],
         default: "unchanged",
     },
     lotAdjustments: [
@@ -63,7 +65,7 @@ const InventoryReviewResolutionSchema = new Schema({
     },
     costBasis: {
         type: String,
-        enum: ["lotCost", "productCostEstimate", "notApplicable"],
+        enum: ["lotCost", "productCostEstimate", "productUnitPrice", "notApplicable"],
         default: "notApplicable",
     },
     financialNotes: {
@@ -84,6 +86,12 @@ const InventoryReviewResolutionSchema = new Schema({
         type: Date,
         default: null,
     },
+    // Per-resolution audit metadata for partial / repeated batches.
+    reconciliationBatchId: Schema.Types.ObjectId,
+    resolvedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    resolvedByName: String,
+    resolvedAt: Date,
+
 }, {
     _id: true
 });
@@ -111,7 +119,7 @@ const InventoryReviewSchema = new Schema({
     authorizedBy: {
         type: Types.ObjectId, 
         ref: "User",
-        required: true,
+        default: null,
     },
     generatedBy: {
         type: Types.ObjectId,
@@ -140,6 +148,14 @@ const InventoryReviewSchema = new Schema({
         enum: ["phoenix", "tucson", "yuma", "elPaso", "lasVegas"],
         default: "phoenix",
     },
+    // Missing marker means historical review: its units remained in lots.
+    lotWithdrawalVersion: { type: Number, enum: [1], immutable: true },
+    inactiveLotAllocations: [{
+        _id: false, lotId: Schema.Types.ObjectId, lotNumber: String, quantity: Number,
+        unitCost: Number, expirationDate: Date, receivedAt: Date,
+        quantityBefore: Number, quantityAfter: Number, difference: Number,
+        reservedBefore: Number, reservedAfter: Number,
+    }],
     resolutions: {
         type: [InventoryReviewResolutionSchema],
         default: [],

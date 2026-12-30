@@ -53,6 +53,7 @@ const PAGE_TITLES: Record<string, string> = {
     "/pages/warehouse": "Warehouse",
     "/pages/warehouse/preorders": "Picking Preorders",
     "/pages/warehouse/load-requests": "Prepare Load Requests",
+    "/pages/warehouse/inactive-inventory-reconciliation": "Inactive Inventory Reconciliation",
     "/pages/warehouse/returns": "Warehouse Returns",
     "/pages/warehouse/truckload": "Truck Loading",
   

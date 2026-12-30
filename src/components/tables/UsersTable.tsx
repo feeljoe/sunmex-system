@@ -8,6 +8,7 @@ import { RefreshButton } from "../ui/RefreshButton";
 import { EditUserModal } from "../modals/EditUserModal";
 import Link from "next/link";
 import { useSidebar } from "@/app/components/SideBarContext";
+import { FloatingAddLink } from "@/app/components/FloatingAddContext";
 
 export function UsersTable() {
     const { sidebarOpen } = useSidebar();
@@ -75,27 +76,27 @@ export function UsersTable() {
     };
 
     return (
-        <div className={`transition-all duration-300 ease-in-out ${sidebarOpen ? "md:w-[85vw]" : "md:w-[94vw]"} w-[96vw] h-[75vh] md:h-[82vh]`}>
-            <div className="flex items-center justify-end py-2">
-                <Link href="/pages/management/users/add-user">
-                    <button className="flex gap-4 p-3 mb-1 font-mono font-bold rounded-xl bg-blue-400 text-blue-800 hover:text-white hover:bg-blue-800 transition-all duration:300 hover:-translate-y-2 cursor-pointer">
-                        Add User
-                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2.5} stroke="currentColor" className="size-7">
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 21h19.5m-18-18v18m10.5-18v18m6-13.5V21M6.75 6.75h.75m-.75 3h.75m-.75 3h.75m3-6h.75m-.75 3h.75m-.75 3h.75M6.75 21v-3.375c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21M3 3h12m-.75 4.5H21m-3.75 3.75h.008v.008h-.008v-.008Zm0 3h.008v.008h-.008v-.008Zm0 3h.008v.008h-.008v-.008Z" />
-                        </svg>
-                    </button>
-                </Link>
-            </div>
-            <div className='flex flex-col w-full h-full bg-(--secondary) shadow-xl rounded-xl p-5'>
-                <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
+        <div className={`p-0.5 flex h-[calc(100dvh-20px)] lg:h-[calc(100dvh-120px)]  min-h-0 min-w-0 w-[calc(100dvw-8px)] flex-col transition-all duration-300 ${sidebarOpen ? "lg:w-[calc(100dvw-264px)]" : "lg:w-[calc(100dvw-72px)]"}`}>
+            <FloatingAddLink
+                href="/pages/management/users/add-user"
+                label="Add User"
+            /> 
+            <div className='flex flex-col w-full h-full bg-(--secondary) shadow-xl rounded-3xl p-2'>
+                <div className="flex justify-between items-center gap-2 mb-2">
                     <SearchBar
                         placeholder="Search Users..."
                         onSearch={setSearch}
                         debounce
                     />
-                    <select aria-label="Account status" value={accountStatus} onChange={e=>setAccountStatus(e.target.value)} className="rounded-lg border bg-white p-2 text-sm"><option value="">All accounts</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
-                    <select aria-label="Payroll status" value={payrollStatus} onChange={e=>setPayrollStatus(e.target.value)} className="rounded-lg border bg-white p-2 text-sm"><option value="">All payroll statuses</option><option value="included">In payroll</option><option value="excluded">Excluded</option></select>
                     <RefreshButton onRefresh={() => { reload(); setSubmitStatus("loading"); }} />
+                    <div className="w-1/5 justify-end flex gap-2">
+                    <div className="rounded-2xl bg-white p-2">
+                        <select aria-label="Account status" value={accountStatus} onChange={e=>setAccountStatus(e.target.value)} className="w-full h-full"><option value="">All accounts</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
+                    </div>
+                    <div className="rounded-2xl bg-white p-2">
+                        <select aria-label="Payroll status" value={payrollStatus} onChange={e=>setPayrollStatus(e.target.value)} className="w-full h-full"><option value="">All payroll statuses</option><option value="included">In payroll</option><option value="excluded">Excluded</option></select>
+                    </div>
+                    </div>
                 </div>
                 <div className='flex-1 overflow-auto rounded-xl shadow-xl'>
                     <table className="w-full text-left font-mono font-bold">

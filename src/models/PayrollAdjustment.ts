@@ -25,6 +25,7 @@ const PayrollAdjustmentSchema = new Schema(
     // Initial rollout acknowledgement, not a generated payroll or payment.
     priorPayrollAcknowledgedAt: { type: Date, default: null },
     priorPayrollAcknowledgedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    sourceInventoryAdjustment: { type: Schema.Types.ObjectId, ref: "InventoryAdjustment", default: null },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
     editHistory: [{
       editedAt: { type: Date, default: Date.now },

@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import InventoryReview from "@/models/InventoryReview";
 import Product from "@/models/Product";
-import ProductInventory from "@/models/ProductInventory";
+import InventoryAdjustment from "@/models/InventoryAdjustment";
+import {getInventoryModel,getInventoryQuery} from "@/utils/inventoryResolver";
 import "@/models/Brand";
-import { getInventoryAdjustmentUser } from "@/utils/inventoryAdjustments/auth";
+import { getInventoryAdjustmentUser,resolveAdjustmentLocation } from "@/utils/inventoryAdjustments/auth";
 import { InventoryAdjustmentError } from "@/utils/inventoryAdjustments/validation";
-import { scope } from "@/utils/inventoryReviews/service";
+import { inventoryReviewScope, remainingReviewExpression } from "@/utils/inventoryReviews/planning";
 
 const collator = new Intl.Collator("en-US", { sensitivity: "base", numeric: true });
 function positiveInt(value: string | null, fallback: number, max: number) {
@@ -14,14 +15,16 @@ function positiveInt(value: string | null, fallback: number, max: number) {
 }
 export async function GET(req: Request) {
   try {
-    await getInventoryAdjustmentUser(true);
+    const user=await getInventoryAdjustmentUser();
     const params = new URL(req.url).searchParams;
+    const location=resolveAdjustmentLocation(user,params.get("inventoryLocation"));
+    const Inventory=getInventoryModel(location);
     const page = positiveInt(params.get("page"), 1, 100000);
     const limit = positiveInt(params.get("limit"), 100, 200);
     const search = (params.get("search") ?? "").trim().toLowerCase().slice(0, 200);
     const groups = await InventoryReview.aggregate([
-      { $match: { ...scope, status: "pending" } },
-      { $group: { _id: { product: "$product", reason: "$differenceReason" }, quantity: { $sum: "$quantity" }, count: { $sum: 1 } } },
+      { $match: { ...inventoryReviewScope(location), status: "pending" } },
+      { $group: { _id: { product: "$product", reason: "$differenceReason" }, quantity: { $sum: remainingReviewExpression }, count: { $sum: 1 } } },
     ]);
     const reasonsByProduct = new Map<string, { reason: string; quantity: number; count: number }[]>();
     for (const g of groups) {
@@ -30,7 +33,7 @@ export async function GET(req: Request) {
       reasons.push({ reason: g._id.reason, quantity: g.quantity, count: g.count });
       reasonsByProduct.set(key, reasons);
     }
-    const excessCandidates = await ProductInventory.find({ inactiveInventory: { $gt: 0 } }).select("product").lean();
+    const excessCandidates = await Inventory.find({ ...getInventoryQuery(location), inactiveInventory: { $gt: 0 } }).select("product").lean();
     const ids = [...new Set([...reasonsByProduct.keys(), ...excessCandidates.map(i => String(i.product))])];
     const products: any[] = await Product.find({ _id: { $in: ids } })
       .select("name sku upc vendorSku brand weight unit caseSize").populate("brand", "name").lean();
@@ -42,10 +45,15 @@ export async function GET(req: Request) {
         || (a.productId < b.productId ? -1 : a.productId > b.productId ? 1 : 0));
     const total = matching.length;
     const currentPage = matching.slice((page - 1) * limit, page * limit);
-    const inventories: any[] = await ProductInventory.find({ product: { $in: currentPage.map(i => i.productId) } })
+    const inventories: any[] = await Inventory.find({ ...getInventoryQuery(location), product: { $in: currentPage.map(i => i.productId) } })
       .select("product currentInventory inactiveInventory").lean();
     const inventoryMap = new Map(inventories.map(i => [String(i.product), i]));
-    return NextResponse.json({ items: currentPage.map(i => ({ ...i, inventory: inventoryMap.get(i.productId) })), total, page, limit, inventoryLocation: "phoenix" });
+    const pending:any[]=await InventoryAdjustment.find({inventoryLocation:location,status:"pending","products.productInventory":{$in:inventories.map(i=>i._id)},"products.adjustments.inventoryField":"inactiveInventory"}).select("number products.productInventory products.adjustments.inventoryField").lean();
+    const pendingByInventory=new Map<string,{number:string;id:string}>();
+    for(const request of pending)for(const p of request.products??[])if(p.adjustments.some((a:any)=>a.inventoryField==="inactiveInventory"))
+      pendingByInventory.set(String(p.productInventory),{number:request.number,id:String(request._id)});
+    return NextResponse.json({ items: currentPage.map(i => ({ ...i, inventory: inventoryMap.get(i.productId),
+      pendingRequest:pendingByInventory.get(String(inventoryMap.get(i.productId)?._id))??null })), total, page, limit, inventoryLocation: location });
   } catch (e) {
     if (e instanceof InventoryAdjustmentError) return NextResponse.json({ error: e.message }, { status: e.status });
     console.error(e);

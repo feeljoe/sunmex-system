@@ -47,6 +47,7 @@ export default function InventoryAdjustmentReview({detail,onSuccess}: {detail: R
   const lines = detail.products.flatMap(p => p.adjustments.map(a => ({p,a})));
   const historical = lines.filter(({a}) => a.adjustmentType === "historicalDocumentReconciliation");
   const conflictingPhysical = lines.some(({p,a}) => a.adjustmentType === "physicalCount" && p.adjustments.length !== 1);
+  const legacyInactive = lines.some(({a}) => a.inventoryField === "inactiveInventory");
   const unsupported = lines.filter(({a}) => !["physicalCount","allocationReconciliation","historicalDocumentReconciliation"].includes(a.adjustmentType ?? ""));
   const byInventory = new Map((preview?.items ?? []).map(p => [p.inventoryId,p]));
   const physical = lines.filter(({a}) => a.adjustmentType === "physicalCount").map(({p,a}) => {
@@ -62,13 +63,13 @@ export default function InventoryAdjustmentReview({detail,onSuccess}: {detail: R
       : null;
     const invalidExpiry = !!prepared && prepared.mode === "lots" && a.requestReasonCode === "productExpired" &&
       prepared.lots.some(l => live?.lots.find(x => x.lotId === l.lotId)?.expirationDate?.slice(0,10) !== a.requestExpirationDate);
-    return {p,a,live,before,target,automatic,requiresManual,draft,prepared:invalidExpiry ? null : prepared,invalidExpiry};
+    return {p,a,live,before,target,automatic,requiresManual,draft,prepared:invalidExpiry || prepared?.approvedQuantity !== target ? null : prepared,invalidExpiry};
   });
   const reserved = lines.filter(({a}) => a.adjustmentType === "allocationReconciliation").map(({p,a}) => ({p,a,live:preview?.reserved?.[a._id]}));
   const selectedTotal = (a:Line) => (a.historicalDocuments ?? []).filter(c => (selections[a._id] ?? []).includes(`${c.documentModel}:${c.documentId}`)).reduce((sum,c) => sum+c.quantity,0);
   const reservedChanged = reserved.filter(({a,live}) => live && "difference" in live && live.difference !== a.requestedDifference);
   const valid = lines.length > 0 && (decision === "rejected" || (decision === "approved" && !!preview && !previewLoading && !previewError &&
-    !unsupported.length && !conflictingPhysical && (!historical.length || lines.length === 1) && historical.every(({a}) => selectedTotal(a) === a.requestedReconciliationQuantity) &&
+    !legacyInactive && !unsupported.length && !conflictingPhysical && (!historical.length || lines.length === 1) && historical.every(({a}) => selectedTotal(a) === a.requestedReconciliationQuantity) &&
     physical.every(x => !!x.live && (x.requiresManual ? !!x.prepared : !!x.automatic?.plan)) &&
     reserved.every(x => !!x.live && !x.live.issue) && verified));
 
@@ -113,6 +114,7 @@ export default function InventoryAdjustmentReview({detail,onSuccess}: {detail: R
       </div>
       {previewLoading && <p className="text-sm text-gray-600">Checking live allocations and lots…</p>}
       {previewError && <p role="alert" className="text-sm text-red-700">{previewError}</p>}
+      {legacyInactive && <p className="text-sm text-red-700">Reject this legacy request and use Inactive Inventory Reconciliation for inactive inventory.</p>}
       {!!unsupported.length && <p className="text-sm text-red-700">This request contains unsupported adjustment types.</p>}
       {conflictingPhysical && <p className="text-sm text-red-700">Physical and other changes for the same product must be requested separately.</p>}
       {!!historical.length && lines.length !== 1 && <p className="text-sm text-red-700">Historical document closures must be reviewed in their own request.</p>}
@@ -120,7 +122,7 @@ export default function InventoryAdjustmentReview({detail,onSuccess}: {detail: R
         <p className="rounded-lg bg-blue-50 p-2 text-xs text-blue-900">Approved physical corrections use the original signed difference against the live balance. Reserved corrections are capped at the current unallocated excess. Changes are checked again when saving.</p>
         {!!reservedChanged.length && <details className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900"><summary className="cursor-pointer font-bold">{reservedChanged.length} reserved correction(s) reduced or already resolved</summary>{reservedChanged.map(({p,a,live})=>live && "difference" in live && <p key={a._id} className="mt-1">{p.productSnapshot.name} · {INVENTORY_FIELD_LABELS[a.inventoryField]}: requested {signed(a.requestedDifference)}, now {signed(live.difference)} ({live.before} → {live.after})</p>)}</details>}
         {reserved.filter(x=>!x.live || x.live.issue).map(({p,a,live})=><p key={a._id} className="text-sm text-red-700">{p.productSnapshot.name} · {INVENTORY_FIELD_LABELS[a.inventoryField]}: {live?.issue ?? "Allocation preview unavailable"}</p>)}
-        {!!physical.filter(x=>!x.requiresManual).length && <details className="rounded-lg border p-2 text-sm"><summary className="cursor-pointer font-bold">{physical.filter(x=>!x.requiresManual).length} automatic physical correction(s) — view lot plans</summary>{physical.filter(x=>!x.requiresManual).map(x=><div key={x.a._id} className="mt-2 border-t pt-2"><b>{x.p.productSnapshot.name}</b><p>{INVENTORY_FIELD_LABELS[x.a.inventoryField]}: {x.before} → {x.target} ({signed(x.a.requestedDifference)})</p><p className="text-xs text-gray-600">{x.automatic?.plan?.mode === "counterOnly" ? "Counter only — existing lots support the correction" : x.automatic?.plan?.lots.map(l=>`${x.live?.lots.find(y=>y.lotId===l.lotId)?.lotNumber ?? l.lotId}: ${l.quantity}`).join(" · ")}</p><button type="button" disabled={busy} className="text-xs font-bold text-blue-700 underline" onClick={()=>{setManual(m=>({...m,[x.a._id]:true}));setVerified(false);}}>Specify actual lots instead</button></div>)}</details>}
+        {!!physical.filter(x=>!x.requiresManual).length && <details className="rounded-lg border p-2 text-sm"><summary className="cursor-pointer font-bold">{physical.filter(x=>!x.requiresManual).length} automatic physical correction(s) — view lot plans</summary>{physical.filter(x=>!x.requiresManual).map(x=><div key={x.a._id} className="mt-2 border-t pt-2"><b>{x.p.productSnapshot.name}</b><p>{INVENTORY_FIELD_LABELS[x.a.inventoryField]}: {x.before} → {x.target} ({signed(x.a.requestedDifference)})</p><p className="text-xs text-gray-600">{x.automatic?.plan?.mode === "counterOnly" ? "Counter only — existing lots support the correction" : x.automatic?.plan?.lots.map(l=>`${x.live?.lots.find(y=>y.lotId===l.lotId)?.lotNumber ?? l.lotId}: ${l.quantity}`).join(" · ")}</p>{x.automatic?.plan?.mode === "lots" && Math.abs(x.a.requestedDifference)>x.automatic.plan.lots.reduce((n,l)=>n+l.quantity,0) && <p className="text-xs text-amber-800">Part of the correction is already reflected in existing lot balances. Only the listed lot units will move.</p>}<button type="button" disabled={busy} className="text-xs font-bold text-blue-700 underline" onClick={()=>{setManual(m=>({...m,[x.a._id]:true}));setVerified(false);}}>Specify actual lots instead</button></div>)}</details>}
         {physical.filter(x=>x.requiresManual).map(({p,a,live,before,target,draft,automatic,invalidExpiry})=><article key={a._id} className="space-y-2 rounded-xl border border-amber-200 p-2 text-sm">
           <b>{p.productSnapshot.brand} · {p.productSnapshot.name}</b>
           <p>{INVENTORY_FIELD_LABELS[a.inventoryField]}: {before ?? "—"} → {target ?? "—"} ({signed(a.requestedDifference)})</p>

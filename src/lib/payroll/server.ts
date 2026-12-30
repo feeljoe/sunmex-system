@@ -32,10 +32,7 @@ export async function payrollTransaction<T>(fn:(session:ClientSession)=>Promise<
     return value;
   } finally {await session.endSession();}
 }
-export async function lockPayrollSettings(session:ClientSession) {
-  const settings:any=await CompanySettings.findOneAndUpdate({key:"main"},{$inc:{payrollRevision:1},$setOnInsert:{key:"main"}},{upsert:true,new:true,session,setDefaultsOnInsert:true}).lean();
-  return settings;
-}
+export { lockPayrollSettings } from "./lock";
 export async function readCalendar(session?:ClientSession, settingsArg?:any) {
   const settings=settingsArg??await CompanySettings.findOne({key:"main"}).select("payrollSchedules").session(session??null).lean();
   const schedules:Schedule[]=(settings?.payrollSchedules??[]).map((s:any)=>({start:s.start,firstEnd:s.firstEnd,frequency:s.frequency,workdays:s.workdays,daysUntilPayday:s.daysUntilPayday}));

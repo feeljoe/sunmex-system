@@ -1,6 +1,8 @@
 import {
     INVENTORY_FIELDS,
     InventoryField,
+    REQUESTABLE_INVENTORY_FIELDS,
+    RequestableInventoryField,
     isReservedInventoryField,
     getAdjustmentType,
   } from "@/types/inventoryAdjustment";
@@ -45,6 +47,15 @@ import {
     }
   }
   
+  export function assertRequestableInventoryField(
+    field: unknown
+  ): asserts field is RequestableInventoryField {
+    assertInventoryField(field);
+    if (!REQUESTABLE_INVENTORY_FIELDS.includes(field as RequestableInventoryField)) {
+      throw new InventoryAdjustmentError("Use Inactive Inventory Reconciliation for inactive inventory.");
+    }
+  }
+
   export function validateRequestedAdjustment({
     inventoryField,
     originalQuantity,
@@ -56,7 +67,7 @@ import {
     requestedQuantity: number;
     locatedQuantity?: number;
   }) {
-    assertInventoryField(inventoryField);
+    assertRequestableInventoryField(inventoryField);
   
     assertWholeQuantity(
       originalQuantity,

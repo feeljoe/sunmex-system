@@ -11,11 +11,13 @@ import { formatCurrency } from "@/utils/format";
 import InventoryAllocationsModal, { AllocationType } from "../modals/InventoryAllocationsModal";
 import RequestInventoryAdjustmentModal from "../modals/RequestInventoryAdjustmentModal";
 import { useSession } from "next-auth/react";
+import { useSidebar } from "@/app/components/SideBarContext";
 
 export function InventoryTable() {
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(100);
   const [search, setSearch] = useState("");
+  const { sidebarOpen } = useSidebar();
 
   const [selectedBrand, setSelectedBrand] = useState("");
   const [selectedType, setSelectedType] = useState("");
@@ -63,40 +65,37 @@ export function InventoryTable() {
   };
 
   return (
-    <div className="bg-(--secondary) font-mono font-bold rounded-xl shadow-xl p-4 flex flex-col h-[80vh] w-[90vw]">
-      <div className="flex flex-col sm:flex-row justify-between items-center gap-3 mb-4">
-        <h2 className="text-xl font-bold">
-          Product Inventory
-        </h2>
+    <div className={`bg-(--secondary) font-mono font-bold rounded-3xl shadow-xl flex flex-col p-2 flex h-[calc(100dvh-20px)] lg:h-[calc(100dvh-120px)]  min-h-0 min-w-0 w-[calc(100dvw-8px)] flex-col transition-all duration-300 ${sidebarOpen ? "lg:w-[calc(100dvw-268px)]" : "lg:w-[calc(100dvw-76px)]"}`}>
+      <div className="flex flex-col sm:flex-row sm:justify-end items-center mb-2">
         {canRequestAdjustment && (
           <button
             type="button"
             disabled={!inventoryLocation}
             onClick={() => setShowAdjustmentRequest(true)}
-            className="flex items-center justify-center gap-2 bg-blue-400 text-blue-800 px-4 py-2 rounded-xl shadow-md hover:bg-blue-800 hover:text-white transition-all duration-300 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed w-full sm:w-auto"
+            className="flex items-center justify-center gap-1 bg-blue-400 text-blue-800 p-2 rounded-3xl shadow-lg hover:bg-blue-800 hover:text-white transition-all duration-300 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed w-auto"
           >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              fill="none"
-              viewBox="0 0 24 24"
-              strokeWidth={1.8}
-              stroke="currentColor"
-              className="size-5"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M9 12h6m-3-3v6m-5 6h10a2 2 0 002-2V7
-             a2 2 0 00-2-2h-2m-6 0H7a2 2 0 00-2 2v12
-             a2 2 0 002 2z"
-              />
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="size-6">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75" />
             </svg>
             Request Inventory Adjustment
           </button>
         )}
       </div>
-      <p className="border-b border-(--quarteary) text-center text-xl font-bold mb-4">Filters</p>
-      <div className="flex gap-5 mb-5 items-center">
+      <div className="flex justify-between gap-2 mb-2 h-10">
+        <SearchBar
+          placeholder="Search inventory..."
+          onSearch={setSearch}
+          debounce
+        />
+        <ExportExcelButton />
+        <RefreshButton onRefresh={() => {
+          setSubmitStatus("loading");
+          reload();
+          setTimeout(() => setSubmitStatus(null), 3000);
+        }}
+        />
+      </div>
+      <div className="flex gap-2 mb-2 items-center">
         <PaginatedSelect
           endpoint="/api/brands"
           value={selectedBrand}
@@ -118,20 +117,7 @@ export function InventoryTable() {
           </button>
         )}
       </div>
-      <div className="flex justify-between gap-4 mb-4 h-10">
-        <SearchBar
-          placeholder="Search inventory..."
-          onSearch={setSearch}
-          debounce
-        />
-        <ExportExcelButton />
-        <RefreshButton onRefresh={() => {
-          setSubmitStatus("loading");
-          reload();
-          setTimeout(() => setSubmitStatus(null), 3000);
-        }}
-        />
-      </div>
+      
       <div className='flex-1 overflow-auto rounded-xl shadow-xl'>
         <table className="w-full text-left text-sm">
           <thead className="bg-(--tertiary) sticky top-0">

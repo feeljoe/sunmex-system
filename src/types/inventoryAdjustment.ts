@@ -2,6 +2,12 @@ export const INVENTORY_FIELDS = [
     "currentInventory", "preSavedInventory", "onRouteInventory", "inactiveInventory"
 ] as const;
 
+// Inactive inventory has its own lot-aware reconciliation workflow.
+export const REQUESTABLE_INVENTORY_FIELDS = [
+    "currentInventory", "preSavedInventory", "onRouteInventory"
+] as const;
+export type RequestableInventoryField = (typeof REQUESTABLE_INVENTORY_FIELDS)[number];
+
 export type InventoryField = (typeof INVENTORY_FIELDS)[number];
 
 export type ReservedInventoryField =
@@ -15,7 +21,8 @@ export type PhysicalInventoryField =
 export type AdjustmentType =
     | "physicalCount"
     | "allocationReconciliation"
-    | "historicalDocumentReconciliation";
+    | "historicalDocumentReconciliation"
+    | "inactiveReconciliation";
 
 export type InventoryAdjustmentStatus =
     | "pending"
